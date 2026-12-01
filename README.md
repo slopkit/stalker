@@ -36,6 +36,10 @@ What it does:
 | `STALKER_BUN_WRAP` | `1` | `0` stops the Bun.serve and fetch wrappers. |
 | `STALKER_FLUSH_INTERVAL_MS` | `1000` | Export interval. |
 | `STALKER_MAX_BODY_BYTES` | `30000` | Largest request body sent to rat (rat refuses over 32 KiB). Batches are split to fit. |
+| `STALKER_COVERAGE` | `0` | `1` turns on Function Coverage ([below](#function-coverage-s2)). |
+| `STALKER_COVERAGE_KEYS` | `hunt.scenario,hunt.step` | The baggage entries that make up a Request Key. |
+| `STALKER_COVERAGE_IDLE_MS` | `1000` | Files the last Request Key after this long without a keyed request. |
+| `STALKER_COVERAGE_DEPS` | `0` | `1` includes `node_modules` code. |
 | `STALKER_USE_PROXY` | `0` | `1` lets the exporter follow `HTTP(S)_PROXY` (see [Proxies](#proxies-decoy)). |
 | `STALKER_DISABLED` | `0` | `1` turns the Sensor off. |
 | `OTEL_SERVICE_NAME` | file name of the entry script | Service name. `OTEL_RESOURCE_ATTRIBUTES=service.name=...` also works. |
@@ -55,7 +59,7 @@ Propagators are fixed to `tracecontext,baggage`; `OTEL_PROPAGATORS` is ignored. 
 | Baggage on spans and logs | yes | yes | yes |
 | `console.*` logs | yes | yes | yes |
 
-Not covered: `Bun.serve` WebSocket messages, static `routes` responses, the time spent streaming a response body (the server span ends when the handler returns the `Response`), Bun's `Bun.sql`/`bun:sqlite` calls, metrics, profiles, Function Coverage.
+Not covered: `Bun.serve` WebSocket messages, static `routes` responses, the time spent streaming a response body (the server span ends when the handler returns the `Response`), Bun's `Bun.sql`/`bun:sqlite` calls, metrics, profiles, and function-level Function Coverage (Bun reports files only, see below).
 
 Bun's `Bun.serve` span is named `<METHOD>` (or `<METHOD> <route pattern>` for `routes`), with `url.path`, `http.request.method`, `http.response.status_code` and the client address. The wrapper replaces `Bun.serve` and `globalThis.fetch`, so the preload must run first (it does with `--preload`).
 
@@ -65,6 +69,31 @@ Decoy sets `HTTP_PROXY`/`HTTPS_PROXY` so a product's calls to third-party hosts 
 
 - **Node only honours them with `NODE_USE_ENV_PROXY=1`** (Bun reads them natively). That is for the product's own calls and is Decoy's setup helper's job.
 - **Stalker's export to rat never uses the proxy.** The exporter uses `node:http(s)` with a dedicated agent, which is never proxied in Node or Bun, so rat at `127.0.0.1` is reached directly even when `NO_PROXY` does not list it. (`fetch` would go through the proxy in both runtimes.) If rat is reachable only through a corporate proxy, set `STALKER_USE_PROXY=1` and keep `NO_PROXY=127.0.0.1,localhost` yourself. See [the ADR](docs/adr/2026-12-01-export-bypasses-proxy-adr.md).
+
+### Function Coverage (S2)
+
+`STALKER_COVERAGE=1` records which functions ran while serving the requests of one Request Key. It uses V8 precise coverage (`node:inspector`, `Profiler.takePreciseCoverage`), whose counters reset on every take, so each take is the delta since the previous one.
+
+- A **Request Key** is the values of `STALKER_COVERAGE_KEYS` in the request's baggage (default `hunt.scenario` and `hunt.step`). Requests without any of them are ignored.
+- A delta is taken when the first request of a *different* Request Key starts (it is filed under the previous key), when no keyed request has been active for `STALKER_COVERAGE_IDLE_MS`, and at shutdown.
+- It is exact only on an **Isolated Process**, or when requests run one at a time. Overlapping requests of two keys are still recorded, with `stalker.coverage.exact=false`. Work that ran with no keyed request in flight (timers, startup) is dropped. Node internals, Stalker itself and, by default, `node_modules` are left out.
+
+Each delta is sent to rat as OTLP logs, one log record per source file (at most 120 functions per record):
+
+| | |
+|---|---|
+| body | `{"functions":[{"name":"onlyInA","line":8,"column":1,"count":2}]}`. Line and column are 1-based. Anonymous functions are `(anonymous)` |
+| `stalker.signal` | `function_coverage` |
+| `stalker.request_key` | `hunt.scenario=signup,hunt.step=1` |
+| `hunt.scenario`, `hunt.step` | the key's baggage entries, as on spans |
+| `code.filepath` | absolute path of the file |
+| `stalker.coverage.granularity` | `function` (Node) or `script` (Bun) |
+| `stalker.coverage.exact` | `true` unless requests of two keys overlapped in the window |
+| `service.name` | as on every record |
+
+Log records are what rat can store today. R2 should give it a table of its own. Query: `otel_logs` rows where the payload attribute `stalker.signal` is `function_coverage` ([docs/rat.md](docs/rat.md)).
+
+**Bun reports files, not functions.** JavaScriptCore's precise coverage resets per take like V8's but only says whether a script ran, so under Bun the records have `granularity=script` and an empty `functions` list. For function-level data in a test run, run the product under Node. Overhead on Node, measured with a no-op handler on loopback: about 0.04 ms per request without Stalker, 0.11 ms with Stalker, 0.27 ms with Stalker and coverage. Real handlers will see less relative cost, but it is not measured on a real product.
 
 ### Run the examples
 

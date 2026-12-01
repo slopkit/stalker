@@ -105,6 +105,10 @@ WHERE list_contains(
 
 `packages/node/test/rat.test.cjs` does this against a rat started on random ports (`COLLECTOR_QUACK_URI=quack:127.0.0.1:<port>`, `COLLECTOR_QUACK_TOKENS=local:<token>`). The collector must be the only process with the `.duckdb` file open.
 
+## Function Coverage in rat today
+
+Stalker's Function Coverage (S2) arrives as `otel_logs` rows: `payload.body.stringValue` is JSON `{"functions":[...]}`, and the attributes `stalker.signal=function_coverage`, `stalker.request_key`, `code.filepath` and the key's baggage entries identify it. The field list is in the [README](../README.md#function-coverage-s2).
+
 ## Open questions for rat (R2)
 
 - Resource and scope are discarded on ingest (see above). Function Coverage will need a table of its own, because it is neither a span nor a log record.
