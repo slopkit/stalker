@@ -18,6 +18,7 @@ const { createSpanExporter, createLogExporter, nativeFetch } = require('./export
 const { BaggageSpanProcessor, BaggageLogRecordProcessor } = require('./baggage.cjs');
 const { captureConsole } = require('./console-logs.cjs');
 const { installBun } = require('./bun.cjs');
+const { CoverageTracker, CoverageSpanProcessor } = require('./coverage.cjs');
 
 let started = null;
 
@@ -32,12 +33,13 @@ function instrumentations() {
   return getNodeAutoInstrumentations(config);
 }
 
-function signalHandlers(sdk) {
+function signalHandlers(sdk, coverage) {
   let closing = false;
   const shutdown = async () => {
     if (closing) return;
     closing = true;
     try {
+      if (coverage) await coverage.flush(); // before the SDK shuts down, so the records are exported
       await sdk.shutdown();
     } catch (err) {
       diag.error('stalker: shutdown failed', err);
@@ -67,6 +69,8 @@ function start(env = process.env) {
   if (logLevel) diag.setLogger(new DiagConsoleLogger(), { logLevel: diagLogLevelFromString(logLevel) });
   else diag.setLogger(new DiagConsoleLogger(), { logLevel: DiagLogLevel.ERROR });
 
+  const coverage = cfg.coverage ? new CoverageTracker(cfg) : null;
+
   const sdk = new NodeSDK({
     serviceName: cfg.serviceName,
     textMapPropagator: new CompositePropagator({
@@ -77,6 +81,7 @@ function start(env = process.env) {
     metricReaders: [],
     spanProcessors: [
       new BaggageSpanProcessor(cfg.baggageKeys, cfg.serviceName),
+      ...(coverage ? [new CoverageSpanProcessor(coverage)] : []),
       new BatchSpanProcessor({
         exporter: createSpanExporter(cfg),
         scheduledDelayMillis: cfg.flushIntervalMs,
@@ -93,7 +98,8 @@ function start(env = process.env) {
     ],
   });
   sdk.start();
-  signalHandlers(sdk);
+  if (coverage) coverage.start(); // after the SDK is up: loading the product is not a request
+  signalHandlers(sdk, coverage);
   if (cfg.captureConsole) captureConsole();
   if (cfg.wrapBun) installBun(nativeFetch);
   started = { cfg, sdk };

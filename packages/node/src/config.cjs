@@ -69,6 +69,14 @@ function loadConfig(env = process.env, argv1 = process.argv[1]) {
     maxBodyBytes: int(env.STALKER_MAX_BODY_BYTES, DEFAULT_MAX_BODY_BYTES),
     serviceName: serviceNameFrom(env, argv1),
     useProxy: flag(env.STALKER_USE_PROXY, false),
+    coverage: flag(env.STALKER_COVERAGE, false),
+    // The baggage entries that make up a Request Key for Function Coverage.
+    coverageKeys: (env.STALKER_COVERAGE_KEYS ?? 'hunt.scenario,hunt.step')
+      .split(',')
+      .map((k) => k.trim())
+      .filter(Boolean),
+    coverageIdleMs: int(env.STALKER_COVERAGE_IDLE_MS, 1000),
+    coverageDeps: flag(env.STALKER_COVERAGE_DEPS, false),
   };
 }
 
