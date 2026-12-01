@@ -1,0 +1,31 @@
+# Snippet for the stack profile (profiles/hunt/devenv.nix). Not applied by this repo.
+# `inputs.analytics` is the path input declared in profiles/hunt/devenv.yaml.
+{ config, inputs, ... }:
+{
+  processes.rat = {
+    # rat is the Bun collector in the analytics checkout. libstdc++ is not on the
+    # default library path on Nix, so go through scripts/with-libstdcxx.
+    exec = ''
+      export COLLECTOR_HTTP_HOST=127.0.0.1
+      export COLLECTOR_HTTP_PORT=7410
+      # Local data in the devenv state dir. Delete it to start empty.
+      mkdir -p "${config.devenv.state}/rat"
+      export COLLECTOR_DUCKDB_PATH="${config.devenv.state}/rat/collector.duckdb"
+      cd ${toString inputs.analytics}
+      [ -d node_modules ] || bun install --frozen-lockfile
+      exec bash scripts/with-libstdcxx bun run collector/src/main.ts
+    '';
+    process-compose.readiness_probe = {
+      http_get = {
+        host = "127.0.0.1";
+        port = 7410;
+        path = "/health";
+      };
+      initial_delay_seconds = 2;
+      period_seconds = 2;
+    };
+  };
+
+  # Every product process started from the stack shell sends its Signals here.
+  env.STALKER_ENDPOINT = "http://127.0.0.1:7410";
+}
