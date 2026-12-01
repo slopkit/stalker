@@ -104,3 +104,38 @@ test('real rat: spans and logs from every runtime are stored with baggage attrib
     await rat.stop();
   }
 });
+
+test('real rat: Function Coverage records are stored under their Request Key', { skip: !enabled, timeout: 180000 }, async () => {
+  const rat = await startRat();
+  try {
+    for (const kind of kinds) {
+      const server = await startServer(kind, { STALKER_ENDPOINT: rat.url, STALKER_COVERAGE: '1', OTEL_SERVICE_NAME: `cov-${kind}` });
+      try {
+        await get(server.port, '/path-a', { baggage: 'hunt.scenario=signup,hunt.step=5' });
+      } finally {
+        await server.stop(); // shutdown files the last Request Key
+      }
+    }
+    for (const kind of kinds) {
+      const rows = await rat.query(
+        `SELECT payload::JSON AS p FROM rat.main.otel_logs
+         WHERE json_extract_string(payload::JSON, '$.body.stringValue') LIKE '{"functions"%'
+           AND list_contains(
+             list_transform(from_json(json_extract(payload::JSON, '$.attributes'), '["JSON"]'),
+               a -> json_extract_string(a, '$.key') || '=' || json_extract_string(a, '$.value.stringValue')),
+             'service.name=cov-${kind}')`,
+      );
+      const records = rows.map((r) => JSON.parse(r.p));
+      const examples = records.filter((p) => p.attributes.some((a) => a.key === 'code.filepath' && /examples/.test(a.value.stringValue)));
+      assert.ok(examples.length >= 1, `${kind}: a coverage record for the example server`);
+      const a = Object.fromEntries(examples[0].attributes.map((x) => [x.key, x.value.stringValue ?? x.value.boolValue]));
+      assert.equal(a['stalker.signal'], 'function_coverage');
+      assert.equal(a['stalker.request_key'], 'hunt.scenario=signup,hunt.step=5');
+      assert.equal(a['hunt.step'], '5');
+      const fns = JSON.parse(examples[0].body.stringValue).functions.map((f) => f.name);
+      if (kind !== 'bun') assert.ok(fns.includes('onlyInA'), `${kind}: onlyInA is in the record (saw ${fns})`);
+    }
+  } finally {
+    await rat.stop();
+  }
+});
