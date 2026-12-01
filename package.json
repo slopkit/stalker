@@ -1,0 +1,9 @@
+{
+  "name": "slopkit-stalker",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "npm test --workspace @slopkit/stalker",
+    "test:rat": "STALKER_TEST_RAT=1 npm test --workspace @slopkit/stalker"
+  }
+}

@@ -1,0 +1,103 @@
+'use strict';
+
+const { diag, DiagConsoleLogger, DiagLogLevel, propagation } = require('@opentelemetry/api');
+const {
+  CompositePropagator,
+  W3CTraceContextPropagator,
+  W3CBaggagePropagator,
+  diagLogLevelFromString,
+  getStringFromEnv,
+} = require('@opentelemetry/core');
+const { NodeSDK } = require('@opentelemetry/sdk-node');
+const { BatchSpanProcessor } = require('@opentelemetry/sdk-trace');
+const { BatchLogRecordProcessor } = require('@opentelemetry/sdk-logs');
+const { resourceFromAttributes } = require('@opentelemetry/resources');
+const { getNodeAutoInstrumentations } = require('@opentelemetry/auto-instrumentations-node');
+const { loadConfig } = require('./config.cjs');
+const { createSpanExporter, createLogExporter, nativeFetch } = require('./exporters.cjs');
+const { BaggageSpanProcessor, BaggageLogRecordProcessor } = require('./baggage.cjs');
+const { captureConsole } = require('./console-logs.cjs');
+const { installBun } = require('./bun.cjs');
+
+let started = null;
+
+// Instrumentations that are noisy and add no request-level meaning.
+const DEFAULT_OFF = ['fs', 'dns', 'net'];
+
+function instrumentations() {
+  const config = {};
+  for (const name of DEFAULT_OFF) {
+    config[`@opentelemetry/instrumentation-${name}`] = { enabled: false };
+  }
+  return getNodeAutoInstrumentations(config);
+}
+
+function signalHandlers(sdk) {
+  let closing = false;
+  const shutdown = async () => {
+    if (closing) return;
+    closing = true;
+    try {
+      await sdk.shutdown();
+    } catch (err) {
+      diag.error('stalker: shutdown failed', err);
+    }
+  };
+  process.once('beforeExit', shutdown);
+  for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) {
+    process.on(signal, () => {
+      // Flush first. Exit ourselves only when the product has no handler of its own.
+      const alone = process.listenerCount(signal) === 1;
+      shutdown().then(() => {
+        if (alone) process.exit(code);
+      });
+    });
+  }
+}
+
+/**
+ * Starts the Sensor. Safe to call twice. Returns the config in use, or null when disabled.
+ */
+function start(env = process.env) {
+  if (started) return started.cfg;
+  const cfg = loadConfig(env);
+  if (cfg.disabled) return null;
+
+  const logLevel = getStringFromEnv('OTEL_LOG_LEVEL');
+  if (logLevel) diag.setLogger(new DiagConsoleLogger(), { logLevel: diagLogLevelFromString(logLevel) });
+  else diag.setLogger(new DiagConsoleLogger(), { logLevel: DiagLogLevel.ERROR });
+
+  const sdk = new NodeSDK({
+    serviceName: cfg.serviceName,
+    textMapPropagator: new CompositePropagator({
+      propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()],
+    }),
+    instrumentations: [instrumentations()],
+    // Metrics are not part of this slice; without this the SDK would default to OTLP on :4318.
+    metricReaders: [],
+    spanProcessors: [
+      new BaggageSpanProcessor(cfg.baggageKeys, cfg.serviceName),
+      new BatchSpanProcessor({
+        exporter: createSpanExporter(cfg),
+        scheduledDelayMillis: cfg.flushIntervalMs,
+        maxExportBatchSize: 64,
+      }),
+    ],
+    logRecordProcessors: [
+      new BaggageLogRecordProcessor(cfg.baggageKeys, cfg.serviceName),
+      new BatchLogRecordProcessor({
+        exporter: createLogExporter(cfg),
+        scheduledDelayMillis: cfg.flushIntervalMs,
+        maxExportBatchSize: 64,
+      }),
+    ],
+  });
+  sdk.start();
+  signalHandlers(sdk);
+  if (cfg.captureConsole) captureConsole();
+  if (cfg.wrapBun) installBun(nativeFetch);
+  started = { cfg, sdk };
+  return cfg;
+}
+
+module.exports = { start };
