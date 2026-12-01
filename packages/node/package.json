@@ -1,0 +1,41 @@
+{
+  "name": "@slopkit/stalker",
+  "version": "0.1.0",
+  "description": "SlopKit Stalker Sensor for Node and Bun: zero-code OpenTelemetry traces and logs, sent to rat.",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/auto-instrumentations-node": "0.83.1",
+    "@opentelemetry/core": "3.1.1",
+    "@opentelemetry/instrumentation": "0.301.2",
+    "@opentelemetry/otlp-transformer": "0.301.2",
+    "@opentelemetry/resources": "3.1.1",
+    "@opentelemetry/sdk-logs": "3.1.1",
+    "@opentelemetry/sdk-node": "0.301.2",
+    "@opentelemetry/sdk-trace": "3.1.1"
+  },
+  "devDependencies": {
+    "@duckdb/node-api": "1.5.5-r.5"
+  },
+  "exports": {
+    "./register": {
+      "bun": "./register.mjs",
+      "import": "./register.mjs",
+      "require": "./register.cjs",
+      "default": "./register.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "register.cjs",
+    "register.mjs",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/*.test.cjs\""
+  },
+  "type": "commonjs"
+}
