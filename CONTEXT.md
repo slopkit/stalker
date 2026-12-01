@@ -1,0 +1,29 @@
+# SlopKit Stalker
+
+Stalker collects observability data from running software without the product team writing instrumentation code, and sends it to rat for storage and querying.
+
+## Language
+
+**Sensor**:
+A Stalker component that watches one kind of running software (a Node or Bun process, a Rust binary, every process on a node) and produces Signals from it without code changes.
+_Avoid_: agent, probe, exporter, instrumentation
+
+**Signal**:
+One kind of observability data Stalker produces: traces, logs, metrics, continuous profiles, or Function Coverage.
+_Avoid_: telemetry type, data stream
+
+**Function Coverage**:
+The set of functions (with their files) that ran while serving one request or a group of requests that share a Request Key.
+_Avoid_: code coverage, call graph, profile
+
+**Request Key**:
+The identity that Stalker files a request's Signals under, taken from the request's trace context and baggage (for example, a Hunt Scenario and Step).
+_Avoid_: correlation id, tag, label
+
+**Isolated Process**:
+A product process that serves requests from one Request Key at a time, so that its Function Coverage cannot mix with anything else.
+_Avoid_: sandbox, dedicated replica
+
+**rat**:
+The slopkit collector and store that Stalker sends every Signal to. Stalker does not store or query data itself.
+_Avoid_: backend, database, sink
