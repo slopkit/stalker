@@ -5,3 +5,5 @@ Accepted ADRs for SlopKit Stalker. Vocabulary: [`../../CONTEXT.md`](../../CONTEX
 | ADR | Title |
 |---|---|
 | [2026-12-01](./2026-12-01-sensors-only-rat-stores-adr.md) | Code-free Sensors only; rat stores and queries |
+| [2026-12-01](./2026-12-01-node-bun-preload-adr.md) | The Node/Bun Sensor is one preload package with its own OTLP JSON exporter |
+| [2026-12-01](./2026-12-01-export-bypasses-proxy-adr.md) | Stalker's export to rat never goes through the proxy |
