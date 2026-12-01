@@ -14,6 +14,14 @@ function getJson(url) {
   });
 }
 
+// Two code paths that only ever run for their own route, so Function Coverage can tell them apart.
+function onlyInA() {
+  return 'a';
+}
+function onlyInB() {
+  return 'b';
+}
+
 const server = http.createServer(async (req, res) => {
   const { port } = server.address();
   const send = (body) => {
@@ -28,6 +36,12 @@ const server = http.createServer(async (req, res) => {
     const echo = await (await fetch(`http://127.0.0.1:${port}/echo`)).json();
     return send({ echo });
   }
+  if (req.url === '/slow') {
+    await new Promise((r) => setTimeout(r, 600));
+    return send({ slow: true });
+  }
+  if (req.url === '/path-a') return send({ path: onlyInA() });
+  if (req.url === '/path-b') return send({ path: onlyInB() });
   if (req.url === '/work-http') {
     return send({ echo: await getJson(`http://127.0.0.1:${port}/echo`) });
   }
