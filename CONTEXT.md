@@ -24,6 +24,10 @@ _Avoid_: correlation id, tag, label
 A product process that serves requests from one Request Key at a time, so that its Function Coverage cannot mix with anything else.
 _Avoid_: sandbox, dedicated replica
 
+**Instrumented Build**:
+A binary compiled so it counts which functions run (Rust `-C instrument-coverage`). The Rust Sensor works only on one, and only for the Request Keys that reach it one at a time.
+_Avoid_: debug build, coverage build
+
 **rat**:
 The slopkit collector and store that Stalker sends every Signal to. Stalker does not store or query data itself.
 _Avoid_: backend, database, sink

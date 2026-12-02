@@ -91,7 +91,7 @@ Each delta is sent to rat as OTLP logs, one log record per source file (at most 
 | `stalker.coverage.exact` | `true` unless requests of two keys overlapped in the window |
 | `service.name` | as on every record |
 
-Log records are what rat can store today. R2 should give it a table of its own. Query: `otel_logs` rows where the payload attribute `stalker.signal` is `function_coverage` ([docs/rat.md](docs/rat.md)).
+rat files these records in its `function_coverage` table (R2) and reads them back per Request Key, Scenario, Step or trace id with `GET /v1/coverage` ([docs/rat.md](docs/rat.md)).
 
 **Bun reports files, not functions.** JavaScriptCore's precise coverage resets per take like V8's but only says whether a script ran, so under Bun the records have `granularity=script` and an empty `functions` list. For function-level data in a test run, run the product under Node. Overhead on Node, measured with a no-op handler on loopback: about 0.04 ms per request without Stalker, 0.11 ms with Stalker, 0.27 ms with Stalker and coverage. Real handlers will see less relative cost, but it is not measured on a real product.
 
@@ -108,6 +108,10 @@ $ curl -H 'traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'
 ```
 
 `/work` calls the server's own `/echo` and returns the `traceparent` and `baggage` it received, so you can see propagation. Start rat first ([docs/rat.md](docs/rat.md)) to see the data arrive.
+
+## Rust Sensor: `stalker-rust`
+
+Function Coverage for Rust services built with `-C instrument-coverage`: a tower layer resets the profile counters when a request with a Request Key starts, dumps them when it ends, and sends the executed functions to rat. One line in the product, a build helper, an example service. Details, caveats (global counters, one measured request at a time) and configuration: [docs/rust.md](docs/rust.md).
 
 ## Tests
 

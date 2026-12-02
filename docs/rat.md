@@ -105,11 +105,12 @@ WHERE list_contains(
 
 `packages/node/test/rat.test.cjs` does this against a rat started on random ports (`COLLECTOR_QUACK_URI=quack:127.0.0.1:<port>`, `COLLECTOR_QUACK_TOKENS=local:<token>`). The collector must be the only process with the `.duckdb` file open.
 
-## Function Coverage in rat today
+## Function Coverage and profiles in rat (R2)
 
-Stalker's Function Coverage (S2) arrives as `otel_logs` rows: `payload.body.stringValue` is JSON `{"functions":[...]}`, and the attributes `stalker.signal=function_coverage`, `stalker.request_key`, `code.filepath` and the key's baggage entries identify it. The field list is in the [README](../README.md#function-coverage-s2).
+rat has fixed-schema tables for them (`function_coverage`, `profile_samples`); the table and wire shapes are in the analytics repo's `docs/signals.md`.
 
-## Open questions for rat (R2)
-
-- Resource and scope are discarded on ingest (see above). Function Coverage will need a table of its own, because it is neither a span nor a log record.
-- Only the `local` instance exists without write keys. The hunt stack can stay on that.
+- S2 still sends Function Coverage as OTLP log records on `/v1/logs`. rat recognises `stalker.signal=function_coverage` and files those records in `function_coverage`; they are no longer in `otel_logs`. The Rust Sensor posts the flat shape to `POST /v1/coverage`.
+- Read it back over HTTP: `GET /v1/coverage?trace_id=&request_key=&scenario=&step=&service=&file=` (all optional; same `Authorization` as ingest) returns `{"files":[{"service","file","granularity","functions":[{"name","line","column","endLine","endColumn","count"}]}]}`, counts summed over deltas. Or query the tables over Quack.
+- `trace_id` is set by the Rust Sensor; the Node Sensor files by Request Key only, so Hunt should query by Scenario and Step.
+- Profiles: `POST /v1/profiles`, no Sensor sends them yet (S4).
+- Only the `local` instance exists without write keys; the hunt stack can stay on that.
