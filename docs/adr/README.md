@@ -8,3 +8,4 @@ Accepted ADRs for SlopKit Stalker. Vocabulary: [`../../CONTEXT.md`](../../CONTEX
 | [2026-12-01](./2026-12-01-node-bun-preload-adr.md) | The Node/Bun Sensor is one preload package with its own OTLP JSON exporter |
 | [2026-12-01](./2026-12-01-export-bypasses-proxy-adr.md) | Stalker's export to rat never goes through the proxy |
 | [2026-12-01](./2026-12-01-function-coverage-adr.md) | Function Coverage is V8 precise-coverage deltas, sent to rat as log records |
+| [2026-12-02](./2026-12-02-rust-coverage-serialized-requests-adr.md) | Rust Function Coverage is attributed per request by serializing measured requests |

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Build a Rust service with -C instrument-coverage into its own target dir, so the normal
+# build cache is untouched. Usage: stalker-rust-build [cargo build args...]
+#   stalker-rust-build -p my-service
+#   stalker-rust-build --release --bin api
+# Prints the target dir; the binary is in <target>/debug (or release).
+set -euo pipefail
+target="${STALKER_COVERAGE_TARGET_DIR:-target/coverage}"
+export RUSTFLAGS="${RUSTFLAGS:-} -C instrument-coverage"
+# Keep coverage mapping reliable: no function merging, and no symbol stripping.
+export CARGO_PROFILE_DEV_STRIP=none CARGO_PROFILE_RELEASE_STRIP=none
+# Build scripts are instrumented too (RUSTFLAGS applies to them) and would drop default_*.profraw files.
+LLVM_PROFILE_FILE=/dev/null cargo build --target-dir "$target" "$@"
+echo "built with -C instrument-coverage into $target" >&2

@@ -11,6 +11,8 @@
     curl
     git
     jq
+    # llvm-profdata and llvm-cov for the Rust Sensor (S3); must match rustc's LLVM.
+    llvmPackages_latest.llvm
   ];
 
   enterShell = ''
