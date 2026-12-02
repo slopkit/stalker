@@ -113,11 +113,17 @@ $ curl -H 'traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'
 
 Function Coverage for Rust services built with `-C instrument-coverage`: a tower layer resets the profile counters when a request with a Request Key starts, dumps them when it ends, and sends the executed functions to rat. One line in the product, a build helper, an example service. Details, caveats (global counters, one measured request at a time) and configuration: [docs/rust.md](docs/rust.md).
 
+## eBPF Sensors: OBI and the profiler
+
+Node-level Sensors for any language: OBI (zero-code spans for HTTP/gRPC/SQL, `traceparent` propagation, the Request Key read from `baggage`) and the OpenTelemetry eBPF profiler (continuous CPU profiles), as a Kubernetes DaemonSet (`kubectl apply -k deploy/kubernetes`) or local processes (`scripts/ebpf-local.sh`). They need root or capabilities and a BTF kernel; the eBPF runtime was not run on a real node yet. Everything, privileges included: [docs/ebpf.md](docs/ebpf.md).
+
 ## Tests
 
 ```console
 $ npm test                 # unit tests plus integration tests against a fake rat-like receiver
 $ npm run test:rat         # the same scenario against the real rat in ../analytics (needs network once for DuckDB's quack extension)
+$ npm run test:ebpf        # kustomize render and, with `scripts/ebpf-local.sh fetch` done, the real Collector/profiler configs
+$ npm run test:ebpf:rat    # plus real Collector -> real rat, and an OTLP profiles request into profile_samples
 ```
 
 The integration tests start the example servers under Node CJS, Node ESM and Bun, send a request with `traceparent` and `baggage`, and check the spans (parents, baggage attributes), the propagated headers and the log record. The fake receiver behaves like rat: JSON only, no gzip, 32 KiB limit, optional Basic auth. `npm run test:rat` uses `RAT_DIR` (default `../analytics`) and reads the stored rows back over Quack.

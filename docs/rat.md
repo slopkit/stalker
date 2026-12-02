@@ -112,5 +112,5 @@ rat has fixed-schema tables for them (`function_coverage`, `profile_samples`); t
 - S2 still sends Function Coverage as OTLP log records on `/v1/logs`. rat recognises `stalker.signal=function_coverage` and files those records in `function_coverage`; they are no longer in `otel_logs`. The Rust Sensor posts the flat shape to `POST /v1/coverage`.
 - Read it back over HTTP: `GET /v1/coverage?trace_id=&request_key=&scenario=&step=&service=&file=` (all optional; same `Authorization` as ingest) returns `{"files":[{"service","file","granularity","functions":[{"name","line","column","endLine","endColumn","count"}]}]}`, counts summed over deltas. Or query the tables over Quack.
 - `trace_id` is set by the Rust Sensor; the Node Sensor files by Request Key only, so Hunt should query by Scenario and Step.
-- Profiles: `POST /v1/profiles`, no Sensor sends them yet (S4).
+- Profiles: `POST /v1/profiles` (flat shape) and `POST /v1development/profiles` (the OTLP profiles signal as JSON, sent by the eBPF profiler through a Collector; 16 MiB limit). See [ebpf.md](ebpf.md).
 - Only the `local` instance exists without write keys; the hunt stack can stay on that.

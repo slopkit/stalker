@@ -4,6 +4,8 @@
   "workspaces": ["packages/*"],
   "scripts": {
     "test": "npm test --workspace @slopkit/stalker",
-    "test:rat": "STALKER_TEST_RAT=1 npm test --workspace @slopkit/stalker"
+    "test:rat": "STALKER_TEST_RAT=1 npm test --workspace @slopkit/stalker",
+    "test:ebpf": "node --test --test-concurrency=1 \"deploy/test/*.test.cjs\"",
+    "test:ebpf:rat": "STALKER_TEST_RAT=1 node --test --test-concurrency=1 \"deploy/test/*.test.cjs\""
   }
 }

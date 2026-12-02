@@ -1,0 +1,69 @@
+# Continuous CPU profiles of every process on the node: the OpenTelemetry eBPF profiler
+# (otelcol-ebpf-profiler distribution). Privileges are explained in docs/ebpf.md.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: stalker-profiler
+  namespace: stalker
+  labels:
+    app.kubernetes.io/name: stalker-profiler
+    app.kubernetes.io/part-of: slopkit-stalker
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stalker-profiler
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stalker-profiler
+        app.kubernetes.io/part-of: slopkit-stalker
+    spec:
+      serviceAccountName: stalker-profiler
+      hostPID: true
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: profiler
+          image: otel/opentelemetry-collector-ebpf-profiler:0.166.0
+          args:
+            - --feature-gates=+service.profilesSupport
+            - --config=/etc/otelcol/profiler.yaml
+          envFrom:
+            - configMapRef: {name: stalker-env}
+          env:
+            - name: KUBE_NODE_NAME
+              valueFrom:
+                fieldRef: {fieldPath: spec.nodeName}
+            - name: STALKER_RAT_BASIC
+              valueFrom:
+                secretKeyRef: {name: stalker-rat, key: basic, optional: true}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: true
+            capabilities:
+              drop: ["ALL"]
+              add:
+                - BPF           # load eBPF programs and maps
+                - PERFMON       # perf events that drive sampling
+                - SYS_ADMIN     # perf_event_open and eBPF on kernels that need more than PERFMON
+                - SYS_PTRACE    # read other processes' memory maps and executables under /proc
+                - SYSLOG        # kernel symbol addresses (/proc/kallsyms) when kptr_restrict is set
+                - SYS_RESOURCE  # locked memory on kernels older than 5.11
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          volumeMounts:
+            - {name: profiler-config, mountPath: /etc/otelcol, readOnly: true}
+            - {name: debugfs, mountPath: /sys/kernel/debug, readOnly: true}
+            - {name: bpffs, mountPath: /sys/fs/bpf}
+      volumes:
+        - name: profiler-config
+          configMap: {name: stalker-profiler-config}
+        - name: debugfs
+          hostPath: {path: /sys/kernel/debug}
+        - name: bpffs
+          hostPath: {path: /sys/fs/bpf}

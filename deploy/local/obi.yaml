@@ -1,0 +1,31 @@
+# Local (non-Kubernetes) OBI config. Used by scripts/ebpf-local.sh, which sets the target:
+# OTEL_EBPF_OPEN_PORT=<port of your service>  (or OTEL_EBPF_AUTO_TARGET_EXE=<glob>).
+# Spans go to the local Collector on 127.0.0.1:4318 (deploy/kubernetes/config/obi-collector.yaml).
+log_level: INFO
+
+ebpf:
+  context_propagation: headers
+  track_request_headers: true
+  buffer_sizes:
+    http: 2048
+  payload_extraction:
+    http:
+      enrichment:
+        enabled: true
+        policy:
+          default_action:
+            headers: exclude
+        rules:
+          - action: include
+            type: headers
+            scope: request
+            match:
+              patterns: ["baggage"]
+              case_sensitive: false
+
+otel_traces_export:
+  endpoint: http://127.0.0.1:4318
+  protocol: http/protobuf
+  compression: none
+  batch_timeout: 1s
+  instrumentations: [http, grpc, sql, redis, kafka, mongo]
