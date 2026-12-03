@@ -1,0 +1,17 @@
+# For runtimes that confine capability sets (the `capabilities` list is then not enough):
+# run both agents with privileged: true.  kubectl apply -k deploy/kubernetes-privileged
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../kubernetes
+patches:
+  - target: {kind: DaemonSet, name: stalker-obi}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext/privileged
+        value: true
+  - target: {kind: DaemonSet, name: stalker-profiler}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext/privileged
+        value: true

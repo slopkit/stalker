@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: stalker
+  labels:
+    # The node agents need host PID, host paths and capabilities that the
+    # baseline and restricted Pod Security levels forbid.
+    pod-security.kubernetes.io/enforce: privileged

@@ -1,0 +1,51 @@
+# OBI (OpenTelemetry eBPF Instrumentation) on each node: zero-code spans for HTTP, gRPC,
+# SQL, Redis, Kafka and more, and traceparent propagation between instrumented services.
+# Config v1 (the frozen format; v2 only works on releases that enable it).
+#
+# Spans go to the OpenTelemetry Collector sidecar on 127.0.0.1:4318 (obi-collector.yaml),
+# which parses the Request Key and forwards to rat. Metrics are not exported.
+
+log_level: INFO
+
+attributes:
+  kubernetes:
+    enable: "true"
+
+# Which workloads get instrumented. Opt in with a pod label so a node-wide DaemonSet does
+# not trace the whole cluster:  kubectl label pod/deployment ... slopkit.dev/stalker=true
+# (set it in the pod template). Change this selector to match your product's namespaces.
+discovery:
+  instrument:
+    - k8s_pod_labels:
+        slopkit.dev/stalker: "true"
+
+ebpf:
+  # Inject `traceparent` into outgoing HTTP requests and gRPC streams so a request that
+  # enters with Hunt's traceparent keeps one trace id across zero-code services.
+  # Add `tcp` here only if no proxy or middlebox sits between your services; see docs/ebpf.md.
+  context_propagation: headers
+  # Keep the request headers so the `baggage` header can reach the span.
+  track_request_headers: true
+  buffer_sizes:
+    http: 2048
+  payload_extraction:
+    http:
+      enrichment:
+        enabled: true
+        policy:
+          default_action:
+            headers: exclude
+        rules:
+          - action: include
+            type: headers
+            scope: request
+            match:
+              patterns: ["baggage"]
+              case_sensitive: false
+
+otel_traces_export:
+  endpoint: http://127.0.0.1:4318
+  protocol: http/protobuf
+  compression: none
+  batch_timeout: 1s
+  instrumentations: [http, grpc, sql, redis, kafka, mongo]

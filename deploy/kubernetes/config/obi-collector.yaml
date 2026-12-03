@@ -1,0 +1,74 @@
+# OpenTelemetry Collector (otelcol-k8s) that sits next to OBI on each node.
+#
+# OBI sends OTLP/protobuf to 127.0.0.1:4318. This Collector makes the spans fit rat:
+#   * puts the Request Key on the span: OBI records the request's `baggage` header
+#     (http.request.header.baggage), and hunt.scenario / hunt.step are parsed out of it;
+#   * copies the resource attributes rat drops (service.name, k8s.*) onto the span;
+#   * sends OTLP *JSON*, uncompressed, in small batches, because rat refuses protobuf,
+#     gzip and bodies over 32 KiB (docs/rat.md).
+#
+# Environment:
+#   STALKER_ENDPOINT     rat base URL, default http://127.0.0.1:7410
+#   STALKER_RAT_BASIC    base64("<write key>:"), only when rat has COLLECTOR_WRITE_KEYS
+#   STALKER_BAGGAGE_KEYS comma-separated baggage keys to copy onto spans, default hunt.scenario,hunt.step
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 50
+
+  transform/request_key:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          # OBI stores a header as a string array; accept a plain string too.
+          - set(attributes["stalker.baggage"], attributes["http.request.header.baggage"][0]) where IsList(attributes["http.request.header.baggage"])
+          - set(attributes["stalker.baggage"], attributes["http.request.header.baggage"]) where IsString(attributes["http.request.header.baggage"])
+          - set(attributes["hunt.scenario"], ExtractPatterns(attributes["stalker.baggage"], "(?:^|[,;\\s])hunt\\.scenario=(?P<v>[^,;\\s]+)")["v"]) where attributes["stalker.baggage"] != nil and IsMatch(attributes["stalker.baggage"], "(?:^|[,;\\s])hunt\\.scenario=")
+          - set(attributes["hunt.step"], ExtractPatterns(attributes["stalker.baggage"], "(?:^|[,;\\s])hunt\\.step=(?P<v>[^,;\\s]+)")["v"]) where attributes["stalker.baggage"] != nil and IsMatch(attributes["stalker.baggage"], "(?:^|[,;\\s])hunt\\.step=")
+          - set(attributes["stalker.request_key"], Concat(["hunt.scenario=", attributes["hunt.scenario"], ",hunt.step=", attributes["hunt.step"]], "")) where attributes["hunt.scenario"] != nil and attributes["hunt.step"] != nil
+          - delete_key(attributes, "http.request.header.baggage")
+          - delete_key(attributes, "stalker.baggage")
+          # rat keeps only the span, not the resource.
+          - set(attributes["service.name"], resource.attributes["service.name"]) where resource.attributes["service.name"] != nil
+          - set(attributes["k8s.namespace.name"], resource.attributes["k8s.namespace.name"]) where resource.attributes["k8s.namespace.name"] != nil
+          - set(attributes["k8s.pod.name"], resource.attributes["k8s.pod.name"]) where resource.attributes["k8s.pod.name"] != nil
+          - set(attributes["k8s.node.name"], resource.attributes["k8s.node.name"]) where resource.attributes["k8s.node.name"] != nil
+
+  # Spans are about 1 KB of JSON each; 16 per request stays well under rat's 32 KiB.
+  batch:
+    timeout: 1s
+    send_batch_size: 16
+    send_batch_max_size: 16
+
+exporters:
+  otlp_http/rat:
+    endpoint: ${env:STALKER_ENDPOINT:-http://127.0.0.1:7410}
+    encoding: json
+    compression: none
+    headers:
+      Authorization: "Basic ${env:STALKER_RAT_BASIC:-}"
+    retry_on_failure:
+      max_elapsed_time: 60s
+
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/request_key, batch]
+      exporters: [otlp_http/rat]

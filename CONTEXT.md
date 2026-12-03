@@ -8,6 +8,10 @@ Stalker collects observability data from running software without the product te
 A Stalker component that watches one kind of running software (a Node or Bun process, a Rust binary, every process on a node) and produces Signals from it without code changes.
 _Avoid_: agent, probe, exporter, instrumentation
 
+**Kernel Sensor**:
+A Sensor that watches every process on a machine from the kernel (eBPF), so it works for any language and needs no change to the product or its build. It sees requests only as bytes, so it cannot read a product's own context.
+_Avoid_: agent, daemon, host agent
+
 **Signal**:
 One kind of observability data Stalker produces: traces, logs, metrics, continuous profiles, or Function Coverage.
 _Avoid_: telemetry type, data stream
@@ -18,7 +22,12 @@ _Avoid_: code coverage, call graph, profile
 
 **Request Key**:
 The identity that Stalker files a request's Signals under, taken from the request's trace context and baggage (for example, a Hunt Scenario and Step).
+A Kernel Sensor can read the Request Key only from the first request that carries it; the rest of that trace is found by trace id.
 _Avoid_: correlation id, tag, label
+
+**Profile**:
+Samples of which stacks the CPU was running in a service over a time window, with a count per stack. Not Function Coverage: it says where time went, not which functions ran for a Request Key.
+_Avoid_: flame graph, trace
 
 **Isolated Process**:
 A product process that serves requests from one Request Key at a time, so that its Function Coverage cannot mix with anything else.

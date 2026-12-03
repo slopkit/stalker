@@ -1,0 +1,63 @@
+# OBI reads pods, replicasets, services and nodes to decorate spans with Kubernetes metadata.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: stalker-obi
+  namespace: stalker
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: stalker-obi
+rules:
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "nodes"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: stalker-obi
+subjects:
+  - kind: ServiceAccount
+    name: stalker-obi
+    namespace: stalker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: stalker-obi
+---
+# The profiler's k8s_attributes processor maps a container id to its pod and owner.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: stalker-profiler
+  namespace: stalker
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: stalker-profiler
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "namespaces", "nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets", "deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: stalker-profiler
+subjects:
+  - kind: ServiceAccount
+    name: stalker-profiler
+    namespace: stalker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: stalker-profiler
