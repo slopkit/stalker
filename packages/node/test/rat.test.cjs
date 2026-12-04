@@ -117,8 +117,7 @@ test('real rat: Function Coverage records are stored under their Request Key', {
       }
     }
     for (const kind of kinds) {
-      // R2: rat files these records in function_coverage, one row per function
-      // (or per file when the runtime only knows files).
+      // R2: rat files these records in function_coverage, one row per function.
       const rows = await rat.query(
         `SELECT service, scenario, step, request_key, file, function_name, granularity
          FROM rat.main.function_coverage WHERE service = 'cov-${kind}' AND file LIKE '%examples%'`,
@@ -127,9 +126,39 @@ test('real rat: Function Coverage records are stored under their Request Key', {
       assert.equal(rows[0].request_key, 'hunt.scenario=signup,hunt.step=5');
       assert.equal(rows[0].scenario, 'signup');
       assert.equal(rows[0].step, '5');
-      if (kind === 'bun') assert.equal(rows[0].granularity, 'script');
-      else assert.ok(rows.some((r) => r.function_name === 'onlyInA'), `${kind}: onlyInA is in the rows (saw ${rows.map((r) => r.function_name)})`);
+      assert.ok(rows.every((r) => r.granularity === 'function'), `${kind}: per function`);
+      assert.ok(rows.some((r) => r.function_name === 'onlyInA'), `${kind}: onlyInA is in the rows (saw ${rows.map((r) => r.function_name)})`);
     }
+  } finally {
+    await rat.stop();
+  }
+});
+
+test('real rat: two Request Keys on a Bun server read back different function sets from GET /v1/coverage', { skip: !enabled || !hasBun(), timeout: 180000 }, async () => {
+  const rat = await startRat();
+  try {
+    const server = await startServer('bun', { STALKER_ENDPOINT: rat.url, STALKER_COVERAGE: '1', OTEL_SERVICE_NAME: 'cov-bun-keys', STALKER_COVERAGE_KEYS: 'hunt.run,hunt.scenario,hunt.step' });
+    try {
+      await get(server.port, '/path-a', { baggage: 'hunt.run=r1,hunt.scenario=signup,hunt.step=1' });
+      await get(server.port, '/path-b', { baggage: 'hunt.run=r1,hunt.scenario=signup,hunt.step=2' });
+    } finally {
+      await server.stop();
+    }
+    const read = async (step) => {
+      const key = `hunt.run=r1,hunt.scenario=signup,hunt.step=${step}`;
+      const res = await fetch(`${rat.url}/v1/coverage?request_key=${encodeURIComponent(key)}&service=cov-bun-keys`);
+      assert.equal(res.status, 200);
+      const { files } = await res.json();
+      return files.filter((f) => /examples/.test(f.file));
+    };
+    const [one, two] = [await read(1), await read(2)];
+    const names = (files) => new Set(files.flatMap((f) => f.functions.map((fn) => fn.name)));
+    assert.ok(one.every((f) => f.granularity === 'function'));
+    assert.ok(names(one).has('onlyInA') && !names(one).has('onlyInB'), `step 1: ${[...names(one)]}`);
+    assert.ok(names(two).has('onlyInB') && !names(two).has('onlyInA'), `step 2: ${[...names(two)]}`);
+    const a = one.flatMap((f) => f.functions).find((fn) => fn.name === 'onlyInA');
+    assert.equal(a.line, 4);
+    assert.equal(a.count, 1);
   } finally {
     await rat.stop();
   }

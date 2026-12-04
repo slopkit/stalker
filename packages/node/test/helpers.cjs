@@ -68,6 +68,8 @@ function hasBun() {
 const SERVERS = {
   'node-cjs': (e) => ['node', ['--require', REGISTER_CJS, path.join(ROOT, 'examples/node-server.cjs')], e],
   'node-esm': (e) => ['node', ['--import', REGISTER_MJS, path.join(ROOT, 'examples/node-server.mjs')], e],
+  'bun-whole-file': (e) => ['bun', ['--preload', REGISTER_MJS, path.join(ROOT, 'examples/bun-whole-file-server.ts')], e],
+  'bun-ts': (e) => ['bun', ['--preload', REGISTER_MJS, path.join(ROOT, 'examples/bun-ts-server.ts')], e],
   bun: (e) => ['bun', ['--preload', REGISTER_MJS, path.join(ROOT, 'examples/bun-server.ts')], e],
 };
 

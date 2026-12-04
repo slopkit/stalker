@@ -14,7 +14,7 @@ Hunt needs the functions that ran for one Scenario step (a Request Key). The res
 - A Request Key is the values of `STALKER_COVERAGE_KEYS` (default `hunt.scenario`, `hunt.step`) in the baggage of an incoming server request.
 - A delta is taken when the first request of a different Request Key starts, after `STALKER_COVERAGE_IDLE_MS` without a keyed request, and at shutdown, and is filed under the key that was current. It is marked `stalker.coverage.exact=false` when requests of two keys overlapped.
 - The delta goes to rat as OTLP log records, one per source file, with the key's baggage entries and `stalker.signal=function_coverage` as attributes and `{"functions":[{name,line,column,count}]}` as the body. R2 can move it to a table without a change to the Sensor's collection side.
-- Under Bun the records are per file (`granularity=script`, no functions).
+- Under Bun the first version reported per file (`granularity=script`, no functions). Superseded for Bun by [the function counters ADR](./2026-12-04-bun-function-counters-adr.md): per-function records, per file only as a fallback.
 
 ## Alternatives considered
 
@@ -27,6 +27,6 @@ Hunt needs the functions that ran for one Scenario step (a Request Key). The res
 
 - Function Coverage is exact only on an Isolated Process or with one request at a time. Concurrent requests of different keys mix, and the record says so.
 - Anything that ran with no keyed request in flight is dropped, including real background work of a step that outlives its request.
-- On Bun, Hunt can learn which files a step touched, not which functions.
+- On Bun, Hunt first learned only which files a step touched; see the function counters ADR.
 - Precise coverage with call counts costs CPU: about 0.16 ms per request on a no-op loopback handler. A real product is not measured.
 - Log rows are not deduplicated by rat. A retried batch can store a coverage record twice.

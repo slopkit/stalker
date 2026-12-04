@@ -121,19 +121,89 @@ test('requests without a Request Key are not filed, and Function Coverage is off
 });
 
 if (hasBun()) {
-  test('bun: Function Coverage is per file, because JavaScriptCore reports no per-function data', async () => {
+  test('bun: Function Coverage is per function, with the same record shape as V8 precise coverage', async () => {
     const receiver = await startReceiver();
     const server = await startServer('bun', { STALKER_ENDPOINT: receiver.url, STALKER_COVERAGE: '1' });
     try {
       await get(server.port, '/path-a', key(1));
-      await get(server.port, '/path-b', key(2));
+      await get(server.port, '/path-a', key(1));
+      await get(server.port, '/path-b', key(2)); // key change: step 1 is filed now
+    } finally {
+      await server.stop(); // shutdown files step 2
+    }
+    try {
+      const records = coverage(receiver);
+      const step1 = 'hunt.scenario=signup,hunt.step=1';
+      const step2 = 'hunt.scenario=signup,hunt.step=2';
+      const a = names(records, step1);
+      const b = names(records, step2);
+      assert.ok(a.has('onlyInA'), `step 1 ran onlyInA (saw ${[...a]})`);
+      assert.ok(!a.has('onlyInB'), 'step 1 did not run onlyInB');
+      assert.ok(b.has('onlyInB'), `step 2 ran onlyInB (saw ${[...b]})`);
+      assert.ok(!b.has('onlyInA'), 'step 2 did not run onlyInA');
+
+      const rec = records.find((r) => r.key === step1 && /examples/.test(r.file));
+      const fn = rec.functions.find((f) => f.name === 'onlyInA');
+      assert.equal(fn.count, 2, 'called twice by the two step-1 requests');
+      assert.equal(fn.line, 4, 'the line of `function onlyInA` in examples/bun-server.ts');
+      assert.equal(fn.column, 1);
+      assert.equal(rec.granularity, 'function');
+      assert.equal(rec.exact, true, 'requests ran one at a time');
+      assert.equal(attr(rec.attrs, 'hunt.scenario'), 'signup');
+      assert.equal(attr(rec.attrs, 'service.name'), 'example-bun');
+      assert.ok(records.every((r) => r.granularity === 'function'), 'no file had to fall back to whole-file data');
+      assert.ok(records.every((r) => !r.file.includes('/packages/node/src/')), "Stalker's own code is left out");
+      assert.ok(records.every((r) => !r.file.includes('/node_modules/')), 'dependencies are left out');
+    } finally {
+      await receiver.stop();
+    }
+  });
+
+  test('bun: the instrumented product still runs unchanged, and nothing is instrumented when coverage is off', async () => {
+    const receiver = await startReceiver();
+    const on = await startServer('bun-ts', { STALKER_ENDPOINT: receiver.url, STALKER_COVERAGE: '1' });
+    const off = await startServer('bun-ts', { STALKER_ENDPOINT: receiver.url });
+    try {
+      const expected = await get(off.port, '/work', key(1));
+      assert.equal(expected.status, 200);
+      assert.equal(expected.body.cov, undefined, 'the counters do not exist without coverage');
+      const got = await get(on.port, '/work', key(1));
+      const { cov, ...answer } = got.body;
+      assert.deepEqual(answer, expected.body, 'the same answer with counters');
+      assert.equal(cov, true, 'the counters are there with coverage on');
+      await get(on.port, '/other', key(2));
+    } finally {
+      await on.stop();
+      await off.stop();
+      await receiver.stop();
+    }
+    const records = coverage(receiver);
+    const w = new Set(records.filter((r) => r.key.endsWith('step=1')).flatMap((r) => r.functions.map((f) => f.name)));
+    const o = new Set(records.filter((r) => r.key.endsWith('step=2')).flatMap((r) => r.functions.map((f) => f.name)));
+    for (const name of ['unwrap', 'mapAll', 'identity', 'handleWork', 'twice', 'Greeter', 'greet', 'shout']) {
+      assert.ok(w.has(name), `step 1 ran ${name} (saw ${[...w]})`);
+    }
+    assert.ok(o.has('handleOther') && !o.has('handleWork'), `step 2 ran handleOther only (saw ${[...o]})`);
+    assert.ok(!w.has('neverCalled') && !o.has('neverCalled'));
+    assert.ok(records.every((r) => r.granularity === 'function'));
+  });
+
+  test('bun: a file that cannot be instrumented is reported whole, the rest per function', async () => {
+    const receiver = await startReceiver();
+    const server = await startServer('bun-whole-file', { STALKER_ENDPOINT: receiver.url, STALKER_COVERAGE: '1' });
+    try {
+      await get(server.port, '/widget', key(1));
     } finally {
       await server.stop();
       await receiver.stop();
     }
-    const records = coverage(receiver).filter((r) => /examples/.test(r.file));
-    assert.ok(records.some((r) => r.key.endsWith('step=1')), 'step 1 filed');
-    assert.ok(records.some((r) => r.key.endsWith('step=2')), 'step 2 filed');
-    assert.ok(records.every((r) => r.granularity === 'script' && r.functions.length === 0));
+    const records = coverage(receiver).filter((r) => r.key.endsWith('step=1') && /examples/.test(r.file));
+    const widget = records.find((r) => r.file.endsWith('widget.tsx'));
+    assert.ok(widget, `widget.tsx is filed (saw ${records.map((r) => r.file)})`);
+    assert.equal(widget.granularity, 'script');
+    assert.deepEqual(widget.functions, []);
+    const own = records.find((r) => r.file.endsWith('bun-whole-file-server.ts'));
+    assert.equal(own.granularity, 'function');
+    assert.ok(own.functions.some((f) => f.name === 'ownFunction'));
   });
 }

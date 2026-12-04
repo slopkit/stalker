@@ -59,7 +59,7 @@ Propagators are fixed to `tracecontext,baggage`; `OTEL_PROPAGATORS` is ignored. 
 | Baggage on spans and logs | yes | yes | yes |
 | `console.*` logs | yes | yes | yes |
 
-Not covered: `Bun.serve` WebSocket messages, static `routes` responses, the time spent streaming a response body (the server span ends when the handler returns the `Response`), Bun's `Bun.sql`/`bun:sqlite` calls, metrics, profiles, and function-level Function Coverage (Bun reports files only, see below).
+Not covered: `Bun.serve` WebSocket messages, static `routes` responses, the time spent streaming a response body (the server span ends when the handler returns the `Response`), Bun's `Bun.sql`/`bun:sqlite` calls, metrics and profiles. Function Coverage on Bun counts functions in the product's own TypeScript and JavaScript files; see below for what it leaves whole.
 
 Bun's `Bun.serve` span is named `<METHOD>` (or `<METHOD> <route pattern>` for `routes`), with `url.path`, `http.request.method`, `http.response.status_code` and the client address. The wrapper replaces `Bun.serve` and `globalThis.fetch`, so the preload must run first (it does with `--preload`).
 
@@ -87,13 +87,21 @@ Each delta is sent to rat as OTLP logs, one log record per source file (at most 
 | `stalker.request_key` | `hunt.scenario=signup,hunt.step=1` |
 | `hunt.scenario`, `hunt.step` | the key's baggage entries, as on spans |
 | `code.filepath` | absolute path of the file |
-| `stalker.coverage.granularity` | `function` (Node) or `script` (Bun) |
+| `stalker.coverage.granularity` | `function`, or `script` for a Bun file that could not be instrumented (empty `functions`) |
 | `stalker.coverage.exact` | `true` unless requests of two keys overlapped in the window |
 | `service.name` | as on every record |
 
 rat files these records in its `function_coverage` table (R2) and reads them back per Request Key, Scenario, Step or trace id with `GET /v1/coverage` ([docs/rat.md](docs/rat.md)).
 
-**Bun reports files, not functions.** JavaScriptCore's precise coverage resets per take like V8's but only says whether a script ran, so under Bun the records have `granularity=script` and an empty `functions` list. For function-level data in a test run, run the product under Node. Overhead on Node, measured with a no-op handler on loopback: about 0.04 ms per request without Stalker, 0.11 ms with Stalker, 0.27 ms with Stalker and coverage. Real handlers will see less relative cost, but it is not measured on a real product.
+**Bun counts function entries itself.** JavaScriptCore's precise coverage has no function names and offsets into text Bun printed after transpiling, so Stalker cannot map it back to the source. Under Bun, with `STALKER_COVERAGE=1`, a `Bun.plugin` `onLoad` hook (registered by the preload, so it applies to everything the product loads afterwards) puts one counter bump at the start of every function body in the product's `.ts`, `.js`, `.mjs`, `.cjs` files. A delta reads and zeroes the counters, so the records have the same shape as on Node: name, 1-based line and column of the function start, and count. Insertions never add a newline, so lines stay those of the original source, and the product behaves the same (checked by a test). See [the ADR](docs/adr/2026-12-04-bun-function-counters-adr.md).
+
+- Not instrumented: Stalker itself, and `node_modules` unless `STALKER_COVERAGE_DEPS=1`. Files that load before the preload has run are not counted.
+- A file Stalker cannot instrument, **JSX/TSX files** and source the finder cannot read, is left as it was and reported whole: `granularity=script`, empty `functions`, from JavaScriptCore's precise coverage, which starts only when such a file appears.
+- Counters are checked per file by transpiling the instrumented text with Bun's own transpiler. A counter that lands inside a TypeScript type is dropped; if the file cannot be made to parse it falls back to whole-file as above.
+- Names: the declared name, the variable or property an arrow or function expression is assigned to, the method name (`get x` for accessors, the class name for a constructor), `[computed]` for a computed key, else `(anonymous)`. A test checks that the finder reports the same function starts as V8 precise coverage.
+- Cost: instrumenting happens once per file at load, and a counter bump is one typed-array increment per call. Not measured on a real product.
+
+Overhead on Node, measured with a no-op handler on loopback: about 0.04 ms per request without Stalker, 0.11 ms with Stalker, 0.27 ms with Stalker and coverage. Real handlers will see less relative cost, but it is not measured on a real product.
 
 ### Run the examples
 

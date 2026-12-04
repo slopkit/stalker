@@ -11,3 +11,4 @@ Accepted ADRs for SlopKit Stalker. Vocabulary: [`../../CONTEXT.md`](../../CONTEX
 | [2026-12-02](./2026-12-02-rust-coverage-serialized-requests-adr.md) | Rust Function Coverage is attributed per request by serializing measured requests |
 | [2026-12-02](./2026-12-02-ebpf-sensors-collector-json-adr.md) | eBPF Sensors send OTLP JSON to rat through the Collector; rat adapts the profiles signal |
 | [2026-12-02](./2026-12-02-ebpf-request-key-baggage-read-adr.md) | eBPF spans get the Request Key from the baggage header they read; downstream spans are found by trace id |
+| [2026-12-04](./2026-12-04-bun-function-counters-adr.md) | Bun Function Coverage counts function entries with an `onLoad` instrumentation hook |
