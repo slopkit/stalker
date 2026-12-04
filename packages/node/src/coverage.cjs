@@ -15,13 +15,17 @@
 //   body:       {"functions":[{"name","line","column","count"}]}   (1-based line and column)
 //
 // It is exact only on an Isolated Process, or when requests run one at a time.
-// Bun: JavaScriptCore's precise coverage reports only whether a script ran, not which
-// functions, so under Bun the records are per file (`granularity=script`, empty `functions`).
+// Bun: JavaScriptCore's precise coverage reports no function names and offsets into text Stalker
+// cannot read, so under Bun the function entries are counted by instrumenting the product's files
+// as they load (`bun-coverage.cjs`). The records have the same shape. A file that cannot be
+// instrumented (JSX) is reported whole (`granularity=script`, empty `functions`) from JavaScriptCore's
+// precise coverage, which is started only when such a file appears.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const inspector = require('node:inspector');
 const { fileURLToPath, pathToFileURL } = require('node:url');
+const { installBunCounters } = require('./bun-coverage.cjs');
 const { logs, propagation, ROOT_CONTEXT, SeverityNumber, SpanKind } = require('@opentelemetry/api');
 
 const SIGNAL = 'function_coverage';
@@ -89,9 +93,22 @@ class CoverageTracker {
     this._active = new Map(); // span id -> key of requests in flight
     this._timer = null;
     this._session = null;
+    this._counters = null; // Bun: the function entry counters
+    this._wholeFiles = new Set(); // Bun: files left uninstrumented, reported per file
   }
 
   start() {
+    if (this._isBun) {
+      this._counters = installBunCounters(this._cfg, (file) => this._wholeFile(file));
+      if (this._counters) return true;
+      // This Bun cannot instrument: report every file whole.
+    }
+    return this._startSession();
+  }
+
+  /** Starts V8 or JavaScriptCore precise coverage through the inspector. */
+  _startSession() {
+    if (this._session) return true;
     const fail = (err) => {
       this._session = null;
       console.warn(`[stalker] Function Coverage is not available on this runtime: ${err && err.message}`);
@@ -108,9 +125,15 @@ class CoverageTracker {
     this._ready = Promise.all([
       this._post('Profiler.enable'),
       this._post('Profiler.startPreciseCoverage', { callCount: true, detailed: false }),
-      this._take(),
+      this._post('Profiler.takePreciseCoverage'),
     ]).then(() => true, fail);
     return true;
+  }
+
+  /** Bun: a product file that could not be instrumented. Whole-file data starts with the first one. */
+  _wholeFile(file) {
+    this._wholeFiles.add(file);
+    this._startSession();
   }
 
   /**
@@ -124,8 +147,11 @@ class CoverageTracker {
     });
   }
 
+  /** What ran since the last take: function counters (Bun) and precise coverage scripts. */
   _take() {
-    return this._post('Profiler.takePreciseCoverage').then((res) => (res ? res.result : []));
+    const counters = this._counters ? this._counters.take() : null; // synchronous: ends the window now
+    if (!this._session) return Promise.resolve({ counters, scripts: [] });
+    return this._post('Profiler.takePreciseCoverage').then((res) => ({ counters, scripts: res ? res.result : [] }));
   }
 
   /** The Request Key of a request, from its baggage, or null when it has none. */
@@ -184,18 +210,25 @@ class CoverageTracker {
 
   /** Issues the take now, files the result under `owner` when it arrives. */
   _flush(owner) {
-    if (!this._session) return Promise.resolve();
-    return this._take().then(
-      (scripts) => this._fileScripts(owner, scripts),
-      (err) => console.warn(`[stalker] takePreciseCoverage failed: ${err && err.message}`),
-    );
+    if (!this._session && !this._counters) return Promise.resolve();
+    return this._take()
+      .then((taken) => this._file(owner, taken))
+      .catch((err) => console.warn(`[stalker] taking Function Coverage failed: ${err && err.stack}`));
   }
 
-  _fileScripts(owner, scripts) {
+  _file(owner, { counters, scripts }) {
     if (!owner) return; // ran outside any keyed request: dropped
+    if (counters) {
+      for (const [file, functions] of counters) {
+        functions.sort((a, b) => a.line - b.line || a.column - b.column);
+        this._emit(owner, file, functions, 'function');
+      }
+    }
     for (const script of scripts) {
       if (!wantedScript(script.url, this._cfg.coverageDeps)) continue;
       const file = toFilePath(script.url);
+      // With counters, JavaScriptCore's data is used only for the files they could not cover.
+      if (this._counters && !(file && this._wholeFiles.has(file))) continue;
       const functions = [];
       let ran = false;
       for (const fn of script.functions) {
@@ -212,17 +245,17 @@ class CoverageTracker {
         });
       }
       if (!ran) continue;
-      this._emit(owner, file ?? script.url, functions);
+      this._emit(owner, file ?? script.url, functions, this._isBun ? 'script' : 'function');
     }
   }
 
-  _emit(owner, filepath, functions) {
+  _emit(owner, filepath, functions, granularity) {
     const base = {
       ...owner.attrs,
       'stalker.signal': SIGNAL,
       'stalker.request_key': owner.key,
       'code.filepath': filepath,
-      'stalker.coverage.granularity': this._isBun ? 'script' : 'function',
+      'stalker.coverage.granularity': granularity,
       'stalker.coverage.exact': owner.exact,
       'service.name': this._cfg.serviceName,
     };
