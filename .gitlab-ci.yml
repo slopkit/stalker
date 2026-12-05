@@ -1,0 +1,54 @@
+# Stalker's release pipeline. Stalker has no binary and no cram channel.
+# - A tag `X.Y.Z` releases X.Y.Z:
+#     npm:publish  the @slopkit/stalker Node and Bun Sensor to this project's npm registry
+#   The Rust Sensor (stalker-rust) is not published: a Rust product depends on it as
+#   `{ git = "...stalker.git", tag = "X.Y.Z" }`, so the tag is its release.
+#   The tag must equal the version in packages/node/package.json and packages/rust/Cargo.toml.
+stages:
+  - test
+  - release
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+version-check:
+  stage: test
+  tags: [nix]
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - set -euo pipefail
+    - |
+      want="$CI_COMMIT_TAG"
+      grep -q "\"version\": \"$want\"" packages/node/package.json || { echo "packages/node/package.json is not $want" >&2; exit 1; }
+      grep -q "^version *= *\"$want\"" packages/rust/Cargo.toml || { echo "packages/rust/Cargo.toml does not say version $want" >&2; exit 1; }
+
+npm:publish:
+  stage: release
+  tags: [nix]
+  needs: [version-check]
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - set -euo pipefail
+    # packages/node is an npm workspace, so npm reads the project .npmrc from the
+    # repository root, not from packages/node.
+    - |
+      registry="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/npm/"
+      printf '@slopkit:registry=%s\n//%s:_authToken=%s\n' "$registry" "${registry#*://}" "$CI_JOB_TOKEN" > .npmrc
+    - cd packages/node
+    # A moved tag re-runs the release: skip the publish when this version is
+    # already in the registry, since npm never overwrites a version.
+    - |
+      nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_24 -c sh -c '
+        version="$(node -p "require(\"./package.json\").version")"
+        if npm view "@slopkit/stalker@$version" version >/dev/null 2>&1; then
+          echo "@slopkit/stalker@$version is already published; skipping"
+        else
+          npm publish
+        fi'

@@ -4,6 +4,33 @@ Code-free observability sensors (traces, logs, metrics, profiles, per-request fu
 
 Vocabulary: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). Developed inside the [stack-hunt](https://gitlab.techtailors.net/slopkit/stack-hunt) pot stack.
 
+## Install
+
+Release 0.1.0 ships two Sensor packages. Both come from this GitLab project; there is no binary.
+
+**Node and Bun:** `@slopkit/stalker` is in the project's npm registry. Point the `@slopkit` scope at it in the product's `.npmrc`, then install it:
+
+```ini
+@slopkit:registry=https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fstalker/packages/npm/
+```
+
+```console
+$ npm install @slopkit/stalker@0.1.0
+```
+
+Needs Node 22.12 or newer, or Bun. Usage is below.
+
+**Rust:** `stalker-rust` is not on crates.io. Depend on the release tag from the repository:
+
+```toml
+[dependencies]
+stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag = "0.1.0" }
+```
+
+Cargo finds the crate in `packages/rust`. Usage: [docs/rust.md](docs/rust.md).
+
+A tag `X.Y.Z` on this repository releases both packages at `X.Y.Z`. CI checks that the tag equals the version in `packages/node/package.json` and `packages/rust/Cargo.toml`, then publishes `@slopkit/stalker` to the registry.
+
 ## Node and Bun Sensor: `@slopkit/stalker`
 
 Load one preload module. The product needs no code change.
@@ -103,7 +130,7 @@ rat files these records in its `function_coverage` table (R2) and reads them bac
 
 Overhead on Node, measured with a no-op handler on loopback: about 0.04 ms per request without Stalker, 0.11 ms with Stalker, 0.27 ms with Stalker and coverage. Real handlers will see less relative cost, but it is not measured on a real product.
 
-### Run the examples
+### Run the examples from a checkout
 
 ```console
 $ devenv shell
