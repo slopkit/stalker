@@ -1,8 +1,8 @@
 # cram release manifest. On a tag, the slopkit/cram/release component packs the
 # flake output `.#stalker` into one self-extracting binary (no Nix needed on the
 # target) and uploads it as packages/generic/stalker/<version>/stalker-linux-amd64.
-# Keep `version` equal to packages/node/package.json, packages/rust/Cargo.toml,
-# nix/package.nix and the release tag.
+# `version` is the source of truth: a release is `cram bump` (the manual `cram:bump` job),
+# which rewrites it and every file in `version_files` together and tags the commit.
 # The release writes the channel pointers to slopkit/stalker-website, which serves
 # them at https://stalker.slopkit.dev/.well-known/cram (component inputs
 # `website_project` and `website_token` in .gitlab-ci.yml).
@@ -14,3 +14,10 @@ domain   = "stalker.slopkit.dev"
 channels = ["stable"]
 flake    = ".#stalker"
 bin      = "bin/stalker"
+version_files = [
+  "nix/package.nix",
+  "package-lock.json",
+  "packages/node/package.json",
+  "packages/rust/Cargo.toml",
+  "packages/rust/Cargo.lock",
+]

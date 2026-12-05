@@ -8,7 +8,7 @@
 # `stalker run` puts that package's preload on the user's own `node` or `bun`: the
 # bundled Node (the slim build, without npm) runs only the CLI, so the product keeps
 # its own runtime.
-{ lib, buildNpmPackage, makeBinaryWrapper, nodejs_24, nodejs-slim_24 }:
+{ lib, buildNpmPackage, jq, makeBinaryWrapper, nodejs_24, nodejs-slim_24 }:
 let
   root = ../.;
 in
@@ -26,7 +26,14 @@ in
       ];
     };
     nodejs = nodejs_24;
-    npmDepsHash = "sha256-KYah6w8ktpsfj2hELCbIK7DXHO+G2NP3v/DQgS8zCDs=";
+    npmDepsHash = "sha256-CeJr8wKe2YrX/IlhLC0P7hLrnzUWJrA9oj4He8Lwjd4=";
+    # `npmDepsHash` covers package-lock.json, and that file states the workspace's own
+    # version, which `cram bump` rewrites. Take the project versions out of the lockfile the
+    # build sees (the dependency fetch runs the same step), so a release does not change the hash.
+    postPatch = ''
+      ${lib.getExe jq} 'del(.version) | .packages |= with_entries(if (.key | test("(^|/)node_modules/")) then . else .value |= del(.version) end)' package-lock.json > package-lock.json.new
+      mv package-lock.json.new package-lock.json
+    '';
     dontNpmBuild = true;
     # The CLI runs through the wrapper below; a patched shebang would pull the full Node (with npm) into the closure.
     dontPatchShebangs = true;
