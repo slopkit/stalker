@@ -38,7 +38,7 @@ stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag
 
 Cargo finds the crate in `packages/rust`. Usage: [docs/rust.md](docs/rust.md).
 
-A tag `X.Y.Z` on this repository releases all three at `X.Y.Z`. CI checks that the tag equals the version in `cram.toml`, `nix/package.nix`, `packages/node/package.json` and `packages/rust/Cargo.toml`, then packs the `stalker` binary (`nix build .#stalker`, a cram release), moves the `stable` channel, and publishes `@slopkit/stalker` to the registry. [The decision](docs/adr/2026-12-05-stalker-cli-adr.md).
+A tag `X.Y.Z` on this repository releases all three at `X.Y.Z`. CI checks that the tag equals the version in `cram.toml` and every file it lists in `version_files`, then packs the `stalker` binary (`nix build .#stalker`, a cram release), moves the `stable` channel, and publishes `@slopkit/stalker` to the registry. [The decision](docs/adr/2026-12-05-stalker-cli-adr.md). How to cut one: [Releasing](#releasing).
 
 ## The `stalker` CLI
 
@@ -176,6 +176,27 @@ Function Coverage for Rust services built with `-C instrument-coverage`: a tower
 ## eBPF Sensors: OBI and the profiler
 
 Node-level Sensors for any language: OBI (zero-code spans for HTTP/gRPC/SQL, `traceparent` propagation, the Request Key read from `baggage`) and the OpenTelemetry eBPF profiler (continuous CPU profiles), as a Kubernetes DaemonSet (`kubectl apply -k deploy/kubernetes`) or local processes (`scripts/ebpf-local.sh`). They need root or capabilities and a BTF kernel; the eBPF runtime was not run on a real node yet. Everything, privileges included: [docs/ebpf.md](docs/ebpf.md).
+
+## Releasing
+
+A release is one manual pipeline run; nothing is edited by hand.
+
+1. Run a pipeline on `main` with `CRAM_BUMP_PART` set to `patch`, `minor` or `major`: Build → Pipelines → Run pipeline (branch `main`, variable `CRAM_BUMP_PART`), or `glab ci run -b main --variables CRAM_BUMP_PART:minor`.
+2. Play the manual `cram:bump` job in that pipeline.
+
+`cram:bump` (from the [`slopkit/cram` release component](https://gitlab.techtailors.net/slopkit/cram)) runs `cram bump stalker <part>`, which rewrites `version` in `cram.toml` and in every `version_files` entry together:
+
+- `nix/package.nix`
+- `package-lock.json`
+- `packages/node/package.json`
+- `packages/rust/Cargo.toml`
+- `packages/rust/Cargo.lock`
+
+It commits the result as `stalker X.Y.Z`, tags that commit `X.Y.Z` and pushes both to `main` with the `CRAM_PUSH_TOKEN` CI variable (a protected, masked project access token named `cram-bump`, role Maintainer, scope `write_repository`, expires 2027-12-01; create a new one before then). If any listed file does not carry the current version, the bump writes nothing and the job lists the offenders.
+
+The tag pipeline then releases `X.Y.Z`: `cram:release` first runs `cram version check stalker --expect "$CI_COMMIT_TAG"` and fails before building if `cram.toml` or a `version_files` entry disagrees with the tag, then builds and publishes the `stalker` binary and moves the `stable` channel, and `npm:publish` pushes `@slopkit/stalker` to the registry (once `cram:release` has passed its check; it skips a version that is already published). The Rust Sensor is released by the tag itself. `nix/package.nix` strips the project's own version from `package-lock.json` before it computes `npmDepsHash`, so a bump never invalidates that hash; update it only when the dependencies change. The examples in this README that name `0.2.0` are written by hand.
+
+To add a file that carries the release version, list it in `version_files` in [`cram.toml`](cram.toml). To check locally: `cram bump stalker patch` then `git diff`, and `cram version check stalker`.
 
 ## Tests
 
