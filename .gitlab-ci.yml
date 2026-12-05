@@ -1,9 +1,13 @@
-# Stalker's release pipeline. Stalker has no binary and no cram channel.
+# Stalker's release pipeline.
+# - Merge requests and main: build the Nix package and smoke-test the CLI. On main, the
+#   release component's `cram:cache` also pushes the package to the SlopKit cache.
 # - A tag `X.Y.Z` releases X.Y.Z:
-#     npm:publish  the @slopkit/stalker Node and Bun Sensor to this project's npm registry
+#     cram:release  the `stalker` binary (packages/generic/stalker/X.Y.Z/stalker-linux-amd64)
+#     npm:publish   the @slopkit/stalker Node and Bun Sensor to this project's npm registry
 #   The Rust Sensor (stalker-rust) is not published: a Rust product depends on it as
 #   `{ git = "...stalker.git", tag = "X.Y.Z" }`, so the tag is its release.
-#   The tag must equal the version in packages/node/package.json and packages/rust/Cargo.toml.
+#   The tag must equal the version in cram.toml, nix/package.nix, packages/node/package.json
+#   and packages/rust/Cargo.toml.
 stages:
   - test
   - release
@@ -16,6 +20,30 @@ workflow:
     - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
 
+include:
+  - component: $CI_SERVER_FQDN/slopkit/cram/release@main
+    inputs:
+      app: stalker
+      config: cram.toml
+      website_project: slopkit/stalker-website
+      website_token: CRAM_WEBSITE_TOKEN
+
+test:
+  stage: test
+  tags: [nix]
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+  script:
+    - set -euo pipefail
+    - out="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#stalker)"
+    - "\"$out/bin/stalker\" --version"
+    # The packaged CLI runs the runner's own node with the preload on it.
+    - |
+      nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_24 -c \
+        "$out/bin/stalker" run -- node -e 'process.env.NODE_OPTIONS.includes("register.mjs") || process.exit(1)'
+
 version-check:
   stage: test
   tags: [nix]
@@ -25,6 +53,8 @@ version-check:
     - set -euo pipefail
     - |
       want="$CI_COMMIT_TAG"
+      grep -q "^version *= *\"$want\"" cram.toml || { echo "cram.toml does not say version $want" >&2; exit 1; }
+      grep -q "version = \"$want\";" nix/package.nix || { echo "nix/package.nix does not say version $want" >&2; exit 1; }
       grep -q "\"version\": \"$want\"" packages/node/package.json || { echo "packages/node/package.json is not $want" >&2; exit 1; }
       grep -q "^version *= *\"$want\"" packages/rust/Cargo.toml || { echo "packages/rust/Cargo.toml does not say version $want" >&2; exit 1; }
 

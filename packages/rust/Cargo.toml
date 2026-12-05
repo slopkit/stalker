@@ -1,6 +1,6 @@
 [package]
 name = "stalker-rust"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Stalker Sensor for Rust services: per-Request-Key Function Coverage from -C instrument-coverage, sent to rat"
 license = "MIT"

@@ -1,6 +1,6 @@
 {
   "name": "@slopkit/stalker",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "SlopKit Stalker Sensor for Node and Bun: zero-code OpenTelemetry traces and logs, sent to rat.",
   "license": "UNLICENSED",
   "engines": {
@@ -29,7 +29,11 @@
     },
     "./package.json": "./package.json"
   },
+  "bin": {
+    "stalker": "./bin/stalker.cjs"
+  },
   "files": [
+    "bin",
     "register.cjs",
     "register.mjs",
     "src"
