@@ -8,6 +8,10 @@ Stalker collects observability data from running software without the product te
 A Stalker component that watches one kind of running software (a Node or Bun process, a Rust binary, every process on a node) and produces Signals from it without code changes.
 _Avoid_: agent, probe, exporter, instrumentation
 
+**Attach**:
+To start a Node or Bun service with the Node/Bun Sensor loaded and nothing installed into the product, which is what `stalker run -- <command>` does.
+_Avoid_: wrap, inject, instrument
+
 **Kernel Sensor**:
 A Sensor that watches every process on a machine from the kernel (eBPF), so it works for any language and needs no change to the product or its build. It sees requests only as bytes, so it cannot read a product's own context.
 _Avoid_: agent, daemon, host agent

@@ -6,30 +6,53 @@ Vocabulary: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). Develop
 
 ## Install
 
-Release 0.1.0 ships two Sensor packages. Both come from this GitLab project; there is no binary.
+Release 0.2.0 ships three ways to use Stalker. The repositories are public and none of them needs an account.
 
-**Node and Bun:** `@slopkit/stalker` is in the project's npm registry. Point the `@slopkit` scope at it in the product's `.npmrc`, then install it:
+**The `stalker` CLI (Node and Bun, no change to the product):** a single Linux x86-64 binary with its own runtime, from the update channel on stalker.slopkit.dev.
+
+```console
+$ curl -fsSL https://stalker.slopkit.dev/install.sh | sh
+$ stalker --version
+stalker 0.2.0
+$ stalker update          # later
+```
+
+`stalker run -- <command>` Attaches the Sensor to the service the command starts, with nothing installed into the product. It needs Node 22.12 or newer, or Bun, on your PATH. [Usage below.](#the-stalker-cli)
+
+**Node and Bun, as a dependency:** `@slopkit/stalker` is in the project's npm registry, for products that want the Sensor in their `package.json`. Point the `@slopkit` scope at it in the product's `.npmrc`, then install it:
 
 ```ini
 @slopkit:registry=https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fstalker/packages/npm/
 ```
 
 ```console
-$ npm install @slopkit/stalker@0.1.0
+$ npm install @slopkit/stalker@0.2.0
 ```
-
-Needs Node 22.12 or newer, or Bun. Usage is below.
 
 **Rust:** `stalker-rust` is not on crates.io. Depend on the release tag from the repository:
 
 ```toml
 [dependencies]
-stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag = "0.1.0" }
+stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag = "0.2.0" }
 ```
 
 Cargo finds the crate in `packages/rust`. Usage: [docs/rust.md](docs/rust.md).
 
-A tag `X.Y.Z` on this repository releases both packages at `X.Y.Z`. CI checks that the tag equals the version in `packages/node/package.json` and `packages/rust/Cargo.toml`, then publishes `@slopkit/stalker` to the registry.
+A tag `X.Y.Z` on this repository releases all three at `X.Y.Z`. CI checks that the tag equals the version in `cram.toml`, `nix/package.nix`, `packages/node/package.json` and `packages/rust/Cargo.toml`, then packs the `stalker` binary (`nix build .#stalker`, a cram release), moves the `stable` channel, and publishes `@slopkit/stalker` to the registry. [The decision](docs/adr/2026-12-05-stalker-cli-adr.md).
+
+## The `stalker` CLI
+
+```console
+$ stalker run -- node server.cjs                       # CommonJS or ES modules
+$ STALKER_COVERAGE=1 stalker run -- bun run server.ts  # Bun
+$ stalker run -- npm start                             # anything that starts node or bun
+$ stalker --version
+$ stalker --help
+```
+
+`stalker run` adds the Sensor's preload to `NODE_OPTIONS` (`--import=<register.mjs>`) and `BUN_OPTIONS` (`--preload=<register.mjs>`), after any options you already set, and runs the command with every other variable unchanged, so the `STALKER_*` settings below work as they do without the CLI. The command runs on your own `node` or `bun`. `stalker` forwards SIGINT, SIGTERM and SIGHUP, and exits with the command's exit code (128 plus the signal number if a signal ended it, 127 if the command does not exist).
+
+The preload reaches every Node or Bun process the command starts, so `stalker run -- npm start` attaches the Sensor to `npm` as well as to the server.
 
 ## Node and Bun Sensor: `@slopkit/stalker`
 
@@ -138,6 +161,8 @@ $ npm install
 $ PORT=8080 node --require ./packages/node/register.cjs examples/node-server.cjs
 $ PORT=8080 node --import  ./packages/node/register.mjs examples/node-server.mjs
 $ PORT=8080 bun  --preload ./packages/node/register.mjs examples/bun-server.ts
+$ PORT=8080 node packages/node/bin/stalker.cjs run -- node examples/node-server.cjs   # the CLI, from the checkout
+$ nix build .#stalker && PORT=8080 result/bin/stalker run -- node examples/node-server.cjs   # the packaged CLI
 $ curl -H 'traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' \
        -H 'baggage: hunt.scenario=signup,hunt.step=3' localhost:8080/work
 ```
@@ -155,7 +180,7 @@ Node-level Sensors for any language: OBI (zero-code spans for HTTP/gRPC/SQL, `tr
 ## Tests
 
 ```console
-$ npm test                 # unit tests plus integration tests against a fake rat-like receiver
+$ npm test                 # unit tests, CLI tests, and integration tests against a fake rat-like receiver
 $ npm run test:rat         # the same scenario against the real rat in ../analytics (needs network once for DuckDB's quack extension)
 $ npm run test:ebpf        # kustomize render and, with `scripts/ebpf-local.sh fetch` done, the real Collector/profiler configs
 $ npm run test:ebpf:rat    # plus real Collector -> real rat, and an OTLP profiles request into profile_samples
