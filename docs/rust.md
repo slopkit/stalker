@@ -6,7 +6,7 @@ Function Coverage per Request Key for a Rust service, built with `-C instrument-
 
 ```toml
 # Cargo.toml
-stalker-rust = { path = "../stalker/packages/rust" }   # not published yet
+stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag = "0.1.0" }
 ```
 
 ```rust
