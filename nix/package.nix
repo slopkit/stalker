@@ -26,7 +26,7 @@ in
       ];
     };
     nodejs = nodejs_24;
-    npmDepsHash = "sha256-CeJr8wKe2YrX/IlhLC0P7hLrnzUWJrA9oj4He8Lwjd4=";
+    npmDepsHash = "sha256-Ha66Y0YPdv4PN8uNy7+Nt9JwjNiy1T7UtTTIK2mIVwE=";
     # `npmDepsHash` covers package-lock.json, and that file states the workspace's own
     # version, which `cram bump` rewrites. Take the project versions out of the lockfile the
     # build sees (the dependency fetch runs the same step), so a release does not change the hash.
