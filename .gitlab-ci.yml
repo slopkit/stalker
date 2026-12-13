@@ -6,7 +6,7 @@
 #   release component's `cram:cache` also pushes the package to the SlopKit cache.
 # - A tag `X.Y.Z` releases X.Y.Z:
 #     cram:release  the `stalker` binary (packages/generic/stalker/X.Y.Z/stalker-linux-amd64)
-#     npm:publish   the @slopkit/stalker Node and Bun Sensor to this project's npm registry
+#     cram:npm-publish the @slopkit/stalker Node and Bun Sensor to this project's npm registry
 #   The Rust Sensor (stalker-rust) is not published: a Rust product depends on it as
 #   `{ git = "...stalker.git", tag = "X.Y.Z" }`, so the tag is its release.
 #   `cram:release` fails before building when the tag differs from cram.toml or a `version_files` entry.
@@ -17,10 +17,17 @@ stages:
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+    # A branch with an open merge request already gets the MR pipeline.
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"
       when: never
     - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
+
+default:
+  interruptible: true
+  retry:
+    max: 2
+    when: [runner_system_failure, scheduler_failure]
 
 include:
   - component: $CI_SERVER_FQDN/slopkit/cram/release@main
@@ -32,6 +39,7 @@ include:
       website_token: CRAM_WEBSITE_TOKEN
       push_token: CRAM_PUSH_TOKEN
       tag_format: "{version}"
+      npm_package: packages/node
 
 test:
   stage: test
@@ -48,28 +56,3 @@ test:
     - |
       nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_24 -c \
         "$out/bin/stalker" run -- node -e 'process.env.NODE_OPTIONS.includes("register.mjs") || process.exit(1)'
-
-npm:publish:
-  stage: release
-  tags: [nix]
-  needs: [cram:release]
-  rules:
-    - if: $CI_COMMIT_TAG
-  script:
-    - set -euo pipefail
-    # packages/node is an npm workspace, so npm reads the project .npmrc from the
-    # repository root, not from packages/node.
-    - |
-      registry="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/npm/"
-      printf '@slopkit:registry=%s\n//%s:_authToken=%s\n' "$registry" "${registry#*://}" "$CI_JOB_TOKEN" > .npmrc
-    - cd packages/node
-    # A moved tag re-runs the release: skip the publish when this version is
-    # already in the registry, since npm never overwrites a version.
-    - |
-      nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_24 -c sh -c '
-        version="$(node -p "require(\"./package.json\").version")"
-        if npm view "@slopkit/stalker@$version" version >/dev/null 2>&1; then
-          echo "@slopkit/stalker@$version is already published; skipping"
-        else
-          npm publish
-        fi'
