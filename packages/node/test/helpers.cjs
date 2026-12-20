@@ -6,6 +6,9 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
+
+// Every `stalker` the tests start inherits this: the CLI's usage telemetry never leaves a test run.
+process.env.DO_NOT_TRACK ??= '1';
 const REGISTER_CJS = path.join(ROOT, 'packages/node/register.cjs');
 const REGISTER_MJS = path.join(ROOT, 'packages/node/register.mjs');
 

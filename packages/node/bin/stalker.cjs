@@ -5,6 +5,12 @@
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { version } = require('../package.json');
+const { commandPath, createCliTelemetry } = require('../src/vendor/slopkit-analytics-cli.cjs');
+
+/** The write key of SlopKit Analytics' hosted collector: public, it only lets a client send. */
+const ANALYTICS_WRITE_KEY = 'sk_6740c26539eaf391f80516df050c67942dfa337077a076b1';
+/** Every command path telemetry may record. Anything else records as an empty path. */
+const KNOWN_PATHS = ['run', 'analytics'];
 
 const REGISTER_MJS = path.join(__dirname, '..', 'register.mjs');
 
@@ -12,6 +18,7 @@ const HELP = `stalker ${version}
 
 Usage:
   stalker run [--] <command> [args...]   Run a Node or Bun service with the Stalker Sensor attached
+  stalker analytics [on|off]             Show, turn on or turn off anonymous usage telemetry
   stalker --version                      Print the version
   stalker --help                         Print this help
 
@@ -26,6 +33,10 @@ Examples:
   stalker run -- npm start
 
 Settings are the STALKER_* environment variables; see https://stalker.slopkit.dev/docs/.
+
+The CLI (not the Sensor) sends anonymous usage telemetry: the command name, exit code,
+duration, version, OS and architecture, never arguments. Turn it off with
+\`stalker analytics off\`, DO_NOT_TRACK=1 or SLOPKIT_ANALYTICS=off.
 `;
 
 /**
@@ -54,33 +65,41 @@ function sensorEnv(env) {
   };
 }
 
+/** Runs the command and resolves to the exit code stalker exits with. */
 function run(argv) {
   const command = argv[0] === '--' ? argv.slice(1) : argv;
   if (command.length === 0) {
     process.stderr.write('stalker run: no command given\n\nUsage: stalker run -- <command> [args...]\n');
     return 2;
   }
-  const child = spawn(command[0], command.slice(1), { stdio: 'inherit', env: sensorEnv(process.env) });
-  // The child gets the same signals the user sends to stalker, and decides how to exit.
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(signal, () => child.kill(signal));
-  }
-  child.on('error', (err) => {
-    process.stderr.write(`stalker run: cannot run ${command[0]}: ${err.code === 'ENOENT' ? 'not found' : err.message}\n`);
-    process.exit(err.code === 'ENOENT' ? 127 : 126);
+  return new Promise((resolve) => {
+    const child = spawn(command[0], command.slice(1), { stdio: 'inherit', env: sensorEnv(process.env) });
+    // The child gets the same signals the user sends to stalker, and decides how to exit.
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+      process.on(signal, () => child.kill(signal));
+    }
+    child.on('error', (err) => {
+      process.stderr.write(`stalker run: cannot run ${command[0]}: ${err.code === 'ENOENT' ? 'not found' : err.message}\n`);
+      resolve(err.code === 'ENOENT' ? 127 : 126);
+    });
+    child.on('exit', (code, signal) => {
+      // A child killed by a signal exits like a shell reports it: 128 + the signal number.
+      resolve(code ?? 128 + require('node:os').constants.signals[signal]);
+    });
   });
-  child.on('exit', (code, signal) => {
-    // A child killed by a signal exits like a shell reports it: 128 + the signal number.
-    process.exit(code ?? 128 + require('node:os').constants.signals[signal]);
-  });
-  return null;
 }
 
-function main(args) {
+function main(args, telemetry) {
   const [first, ...rest] = args;
   switch (first) {
     case 'run':
       return run(rest);
+    case 'analytics':
+      if (rest.length > 1) {
+        process.stderr.write('usage: stalker analytics [on|off]\n');
+        return 2;
+      }
+      return telemetry.command(rest[0]);
     case '--version':
     case '-V':
     case 'version':
@@ -98,9 +117,28 @@ function main(args) {
   }
 }
 
-if (require.main === module) {
-  const code = main(process.argv.slice(2));
-  if (code !== null) process.exitCode = code;
+/**
+ * The arguments telemetry looks at: for `run`, only `run`, so the child's own flags (`node --version`)
+ * neither name the command nor make telemetry skip it. Nothing past the command path is ever sent.
+ */
+function telemetryArgs(args) {
+  return args[0] === 'run' ? ['run'] : args;
 }
 
-module.exports = { sensorEnv, REGISTER_MJS };
+async function cli(args) {
+  const telemetry = createCliTelemetry({ product: 'stalker', version, writeKey: ANALYTICS_WRITE_KEY });
+  const seen = telemetryArgs(args);
+  return telemetry.run(seen, commandPath(seen, KNOWN_PATHS), () => main(args, telemetry));
+}
+
+if (require.main === module) {
+  cli(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => {
+      process.stderr.write(`stalker: ${err && err.stack ? err.stack : err}\n`);
+      process.exit(1);
+    },
+  );
+}
+
+module.exports = { sensorEnv, telemetryArgs, KNOWN_PATHS, REGISTER_MJS };

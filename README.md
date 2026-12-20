@@ -46,6 +46,7 @@ A tag `X.Y.Z` on this repository releases all three at `X.Y.Z`. CI checks that t
 $ stalker run -- node server.cjs                       # CommonJS or ES modules
 $ STALKER_COVERAGE=1 stalker run -- bun run server.ts  # Bun
 $ stalker run -- npm start                             # anything that starts node or bun
+$ stalker analytics off                                # turn the CLI's usage telemetry off
 $ stalker --version
 $ stalker --help
 ```
@@ -53,6 +54,23 @@ $ stalker --help
 `stalker run` adds the Sensor's preload to `NODE_OPTIONS` (`--import=<register.mjs>`) and `BUN_OPTIONS` (`--preload=<register.mjs>`), after any options you already set, and runs the command with every other variable unchanged, so the `STALKER_*` settings below work as they do without the CLI. The command runs on your own `node` or `bun`. `stalker` forwards SIGINT, SIGTERM and SIGHUP, and exits with the command's exit code (128 plus the signal number if a signal ended it, 127 if the command does not exist).
 
 The preload reaches every Node or Bun process the command starts, so `stalker run -- npm start` attaches the Sensor to `npm` as well as to the server.
+
+### Telemetry
+
+The `stalker` CLI sends anonymous usage telemetry to SlopKit Analytics (https://analytics.slopkit.dev): one event per command when it ends. The Sensor (`register.cjs`, `register.mjs`), which runs inside your service, sends none; it exports only to the rat endpoint you configure.
+
+- Collected: an anonymous installation ID, the command name (`run`, never its arguments), exit code, duration, tool version, OS and architecture, and whether it ran in CI.
+- Never collected: arguments, paths, file contents, environment variables, tokens or secrets, or who you are.
+
+The first command that sends prints a notice on stderr. `--help`, `--version` and `stalker analytics` send nothing. Turn it off with any of:
+
+```console
+$ stalker analytics off      # saved in $XDG_CONFIG_HOME/stalker/analytics.toml; `stalker analytics on` turns it back on
+$ export DO_NOT_TRACK=1
+$ export SLOPKIT_ANALYTICS=off
+```
+
+`stalker analytics` prints whether it is on.
 
 ## Node and Bun Sensor: `@slopkit/stalker`
 
@@ -206,6 +224,8 @@ $ npm run test:rat         # the same scenario against the real rat in ../analyt
 $ npm run test:ebpf        # kustomize render and, with `scripts/ebpf-local.sh fetch` done, the real Collector/profiler configs
 $ npm run test:ebpf:rat    # plus real Collector -> real rat, and an OTLP profiles request into profile_samples
 ```
+
+`npm test` sets `DO_NOT_TRACK=1`, so the CLI's telemetry never leaves a test run; the telemetry test sends to a local receiver.
 
 The integration tests start the example servers under Node CJS, Node ESM and Bun, send a request with `traceparent` and `baggage`, and check the spans (parents, baggage attributes), the propagated headers and the log record. The fake receiver behaves like rat: JSON only, no gzip, 32 KiB limit, optional Basic auth. `npm run test:rat` uses `RAT_DIR` (default `../analytics`) and reads the stored rows back over Quack.
 
