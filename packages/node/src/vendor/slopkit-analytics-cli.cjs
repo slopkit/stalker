@@ -1,6 +1,6 @@
 // Vendored from the SlopKit Analytics TypeScript SDK, `@slopkit/analytics/cli`:
 //   https://gitlab.techtailors.net/slopkit/analytics, packages/analytics/src/{cli,index,types,auth,chunk,lifecycle}.ts
-//   commit 24f6b101a1b8722fbb397a86fc3624b8bca062c5
+//   commit 86ea07a35ac448f7e4d6a29d684262c18480006b
 // Transpiled to CommonJS with `bun build src/cli.ts --target=node --format=cjs`; do not edit by hand.
 // Replace it with the npm dependency once @slopkit/analytics is published on npmjs.org.
 // Only the `stalker` CLI loads this file; the Sensor (register.cjs / register.mjs) never does.
@@ -272,12 +272,23 @@ function envOptsOut() {
   return dnt !== undefined && !falsy(dnt) || flag !== undefined && falsy(flag);
 }
 function shouldSkip(args) {
-  if (args.some((arg) => ["--help", "-h", "--version", "-V"].includes(arg)))
+  if (args.length === 0)
     return true;
-  const first = args.find((arg) => !arg.startsWith("-"));
-  if (first === undefined)
-    return args.length === 0;
-  return SKIPPED.includes(first);
+  let seenWord = false;
+  for (const arg of args) {
+    if (arg === "--")
+      break;
+    if (arg === "--help" || arg === "-h")
+      return true;
+    if (!seenWord && (arg === "--version" || arg === "-V"))
+      return true;
+    if (!seenWord && !arg.startsWith("-")) {
+      if (SKIPPED.includes(arg))
+        return true;
+      seenWord = true;
+    }
+  }
+  return false;
 }
 function commandPath(args, known) {
   const start = args.findIndex((arg) => !arg.startsWith("-"));
