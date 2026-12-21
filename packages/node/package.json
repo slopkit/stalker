@@ -39,7 +39,7 @@
     "src"
   ],
   "scripts": {
-    "test": "node --test --test-concurrency=1 \"test/*.test.cjs\""
+    "test": "DO_NOT_TRACK=1 node --test --test-concurrency=1 \"test/*.test.cjs\""
   },
   "type": "commonjs"
 }
