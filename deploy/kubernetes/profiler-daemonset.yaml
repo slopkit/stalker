@@ -50,6 +50,7 @@ spec:
                 - BPF           # load eBPF programs and maps
                 - PERFMON       # perf events that drive sampling
                 - SYS_ADMIN     # perf_event_open and eBPF on kernels that need more than PERFMON
+                - DAC_READ_SEARCH # executables and mappings of products that do not run as root
                 - SYS_PTRACE    # read other processes' memory maps and executables under /proc
                 - SYSLOG        # kernel symbol addresses (/proc/kallsyms) when kptr_restrict is set
                 - SYS_RESOURCE  # locked memory on kernels older than 5.11

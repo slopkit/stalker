@@ -32,6 +32,9 @@ processors:
             name: container.id
     extract:
       metadata:
+        # At least one container attribute: without it the processor does not index containers,
+        # and the association by container.id above never matches.
+        - k8s.container.name
         - k8s.namespace.name
         - k8s.pod.name
         - k8s.deployment.name

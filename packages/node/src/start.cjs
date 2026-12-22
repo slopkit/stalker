@@ -20,7 +20,9 @@ const { captureConsole } = require('./console-logs.cjs');
 const { installBun } = require('./bun.cjs');
 const { CoverageTracker, CoverageSpanProcessor } = require('./coverage.cjs');
 
-let started = null;
+// On globalThis, not in the module: `stalker run` and a `preload` in bunfig.toml can load two copies
+// of this package into one process, and only the first may start.
+const STARTED = Symbol.for('@slopkit/stalker/started');
 
 // Instrumentations that are noisy and add no request-level meaning.
 const DEFAULT_OFF = ['fs', 'dns', 'net'];
@@ -61,7 +63,7 @@ function signalHandlers(sdk, coverage) {
  * Starts the Sensor. Safe to call twice. Returns the config in use, or null when disabled.
  */
 function start(env = process.env) {
-  if (started) return started.cfg;
+  if (globalThis[STARTED]) return globalThis[STARTED].cfg;
   const cfg = loadConfig(env);
   if (cfg.disabled) return null;
 
@@ -102,7 +104,7 @@ function start(env = process.env) {
   signalHandlers(sdk, coverage);
   if (cfg.captureConsole) captureConsole();
   if (cfg.wrapBun) installBun(nativeFetch);
-  started = { cfg, sdk };
+  globalThis[STARTED] = { cfg, sdk };
   return cfg;
 }
 

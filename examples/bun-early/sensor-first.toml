@@ -1,0 +1,2 @@
+# The same product with Stalker first.
+preload = ["../../packages/node/register.mjs", "./setup.ts"]

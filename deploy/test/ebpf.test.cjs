@@ -6,7 +6,7 @@
 //   * the Collector sidecar turns OBI-shaped spans into rat rows with the Request Key
 //     (real Collector + real rat, opt in with STALKER_TEST_RAT=1);
 //   * a profile payload shaped like the profiler's reaches profile_samples (same opt-in).
-// What cannot run here is eBPF itself: loading programs needs root and a kernel with BTF.
+// eBPF itself runs in `nix build .#kubernetes-test`, on a cluster in a VM.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -38,7 +38,7 @@ test('kustomize base renders both DaemonSets with the documented privileges', { 
   for (const d of [obi, prof]) assert.match(d, /hostPID: true/);
   for (const cap of ['BPF', 'PERFMON', 'NET_ADMIN', 'DAC_READ_SEARCH', 'CHECKPOINT_RESTORE', 'SYS_PTRACE'])
     assert.match(obi, new RegExp(`- ${cap}\\b`), `obi has CAP_${cap}`);
-  for (const cap of ['BPF', 'PERFMON', 'SYS_ADMIN', 'SYS_PTRACE'])
+  for (const cap of ['BPF', 'PERFMON', 'SYS_ADMIN', 'DAC_READ_SEARCH', 'SYS_PTRACE'])
     assert.match(prof, new RegExp(`- ${cap}\\b`), `profiler has CAP_${cap}`);
   assert.match(obi, /image: otel\/ebpf-instrument:v\d+\.\d+\.\d+/);
   assert.match(obi, /image: otel\/opentelemetry-collector-k8s:\d+\.\d+\.\d+/);
@@ -89,7 +89,9 @@ async function startRat() {
   let up = false;
   for (let i = 0; i < 100 && !up; i++) {
     try {
-      up = (await fetch(`http://127.0.0.1:${http}/health`)).ok;
+      // rat is healthy before its database is open, and answers 503 on its OTLP routes until then.
+      const empty = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"resourceSpans":[]}' };
+      up = (await fetch(`http://127.0.0.1:${http}/v1/traces`, empty)).ok;
     } catch {}
     if (!up) {
       if (child.exitCode !== null) throw new Error(`rat exited\n${log}`);
@@ -198,6 +200,26 @@ test('real rat: a profiler-shaped OTLP profiles request lands in profile_samples
     assert.equal(rows[0].service, 'hunt-demo-api');
     assert.equal(rows[0].trace_id, T1);
     assert.deepEqual(JSON.parse(rows[0].frames), ['api+0x41a2f0', 'handle_request', 'main']);
+  } finally {
+    await r.stop();
+  }
+});
+
+// STALKER_CLUSTER_SEEN=<seen.json>: what the Sensors sent on a real cluster (`nix build .#kubernetes-test`).
+const captured = process.env.STALKER_CLUSTER_SEEN;
+test('real rat: what the cluster test captured is stored', { skip: !(rat && captured), timeout: 180000 }, async () => {
+  const r = await startRat();
+  try {
+    for (const { path: route, body } of JSON.parse(fs.readFileSync(captured, 'utf8'))) {
+      const res = await fetch(r.url + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      assert.equal(res.status, 200, `${route}: ${await res.text()}`);
+    }
+    const spans = await r.query("SELECT DISTINCT json_extract_string(payload::JSON, '$.attributes') AS a FROM rat.main.otel_spans WHERE trace_id = '0af7651916cd43dd8448eb211c80319c'");
+    for (const text of ['hunt.scenario=checkout,hunt.step=2', '"web"', '"api"', '"store"']) assert.ok(spans.some((s) => s.a.includes(text)), `a span has ${text}`);
+    const profiles = await r.query("SELECT service, frames::JSON AS frames FROM rat.main.profile_samples WHERE service IN ('web', 'api')");
+    const has = (service, frame) => profiles.some((p) => p.service === service && p.frames.includes(frame));
+    assert.ok(has('web', 'burnNode'), 'the Node function, under its Deployment');
+    assert.ok(has('api', 'main.burnGo'), 'the Go function, under its Deployment');
   } finally {
     await r.stop();
   }

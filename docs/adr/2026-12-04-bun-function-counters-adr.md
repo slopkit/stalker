@@ -30,5 +30,10 @@ Under Bun, Function Coverage was per file only (see [the Function Coverage ADR](
 - Function-level data under Bun needs no change to the product's start command beyond the preload it already has.
 - The cost moves to load time (a tokenizer pass and one transpile per file) and to one array increment per call. Not measured on a real product.
 - The finder is not a full parser. A source it misreads either fails the transpile check and falls back to whole-file, or, in the worst case, a function is missing or misnamed. The finder test and the transpile check bound this; a JavaScript form it mishandles is a bug to fix there.
-- JSX/TSX files are reported whole until the finder reads JSX.
-- Files that load before the preload has run are not counted.
+- Files that load before the preload has run cannot be instrumented. See the 2026-12-22 note.
+
+## Note, 2026-12-22
+
+- **The finder reads JSX.** An element becomes the same token run as a template literal, so the walk sees only the `{}` expressions in it. Whether a `<` starts an element or a type is found by trying: an element that does not end is taken back. Compared with TypeScript's parser on 3,544 `.tsx` and `.jsx` files (51,543 functions), 3,539 files had the same function starts and 7 functions were missing. `.tsx` and `.jsx` files are no longer reported whole.
+- **`.js` files load with Bun's `jsx` loader**, as they do without Stalker. The hook used `js`, so a product with JSX in a `.js` file failed to start with `STALKER_COVERAGE=1`.
+- **Files loaded before Stalker are reported whole, with a warning.** Bun 1.4.5 runs `bunfig.toml` preloads before `--preload`, `--import`, `--require` and `BUN_INSPECT_PRELOAD`. Stalker finds the files already in `require.cache`. JavaScriptCore reports only their functions that had not run yet, so the warning says to list Stalker first in `bunfig.toml`, which counts everything. **Rejected:** `stalker run` passing `--config` with a rewritten `bunfig.toml` (child processes in other directories would get the wrong config), and starting the process again (the other preloads would run twice).

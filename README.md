@@ -6,14 +6,14 @@ Vocabulary: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). Develop
 
 ## Install
 
-Release 0.2.0 ships three ways to use Stalker. The repositories are public and none of them needs an account.
+Release 0.3.0 ships three ways to use Stalker. The repositories are public and none of them needs an account.
 
 **The `stalker` CLI (Node and Bun, no change to the product):** a single Linux x86-64 binary with its own runtime, from the update channel on stalker.slopkit.dev.
 
 ```console
 $ curl -fsSL https://stalker.slopkit.dev/install.sh | sh
 $ stalker --version
-stalker 0.2.0
+stalker 0.3.0
 $ stalker update          # later
 ```
 
@@ -26,14 +26,14 @@ $ stalker update          # later
 ```
 
 ```console
-$ npm install @slopkit/stalker@0.2.0
+$ npm install @slopkit/stalker@0.3.0
 ```
 
 **Rust:** `stalker-rust` is not on crates.io. Depend on the release tag from the repository:
 
 ```toml
 [dependencies]
-stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag = "0.2.0" }
+stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag = "0.3.0" }
 ```
 
 Cargo finds the crate in `packages/rust`. Usage: [docs/rust.md](docs/rust.md).
@@ -155,18 +155,19 @@ Each delta is sent to rat as OTLP logs, one log record per source file (at most 
 | `stalker.request_key` | `hunt.scenario=signup,hunt.step=1` |
 | `hunt.scenario`, `hunt.step` | the key's baggage entries, as on spans |
 | `code.filepath` | absolute path of the file |
-| `stalker.coverage.granularity` | `function`, or `script` for a Bun file that could not be instrumented (empty `functions`) |
+| `stalker.coverage.granularity` | `function`, or `script` for a Bun file that could not be instrumented or loaded before Stalker (empty `functions`) |
 | `stalker.coverage.exact` | `true` unless requests of two keys overlapped in the window |
 | `service.name` | as on every record |
 
 rat files these records in its `function_coverage` table (R2) and reads them back per Request Key, Scenario, Step or trace id with `GET /v1/coverage` ([docs/rat.md](docs/rat.md)).
 
-**Bun counts function entries itself.** JavaScriptCore's precise coverage has no function names and offsets into text Bun printed after transpiling, so Stalker cannot map it back to the source. Under Bun, with `STALKER_COVERAGE=1`, a `Bun.plugin` `onLoad` hook (registered by the preload, so it applies to everything the product loads afterwards) puts one counter bump at the start of every function body in the product's `.ts`, `.js`, `.mjs`, `.cjs` files. A delta reads and zeroes the counters, so the records have the same shape as on Node: name, 1-based line and column of the function start, and count. Insertions never add a newline, so lines stay those of the original source, and the product behaves the same (checked by a test). See [the ADR](docs/adr/2026-12-04-bun-function-counters-adr.md).
+**Bun counts function entries itself.** JavaScriptCore's precise coverage has no function names and offsets into text Bun printed after transpiling, so Stalker cannot map it back to the source. Under Bun, with `STALKER_COVERAGE=1`, a `Bun.plugin` `onLoad` hook (registered by the preload, so it applies to everything the product loads afterwards) puts one counter bump at the start of every function body in the product's `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs` files. A delta reads and zeroes the counters, so the records have the same shape as on Node: name, 1-based line and column of the function start, and count. Insertions never add a newline, so lines stay those of the original source, and the product behaves the same (checked by a test). See [the ADR](docs/adr/2026-12-04-bun-function-counters-adr.md).
 
-- Not instrumented: Stalker itself, and `node_modules` unless `STALKER_COVERAGE_DEPS=1`. Files that load before the preload has run are not counted.
-- A file Stalker cannot instrument, **JSX/TSX files** and source the finder cannot read, is left as it was and reported whole: `granularity=script`, empty `functions`, from JavaScriptCore's precise coverage, which starts only when such a file appears.
+- Not instrumented: Stalker itself, and `node_modules` unless `STALKER_COVERAGE_DEPS=1`.
+- **Product code in another preload:** Bun runs the `preload` list of `bunfig.toml` before the preloads of the command line and of `stalker run`. Files that list has already loaded cannot be instrumented. Stalker warns and names them, and reports them whole; functions that had already run before Stalker loaded are missed. To count them per function, make Stalker the first entry: `preload = ["@slopkit/stalker/register", "./setup.ts"]`. `stalker run` can stay: Stalker starts once.
+- A file Stalker cannot instrument, because the finder cannot read its source, is left as it was and reported whole: `granularity=script`, empty `functions`, from JavaScriptCore's precise coverage, which starts only when such a file appears.
 - Counters are checked per file by transpiling the instrumented text with Bun's own transpiler. A counter that lands inside a TypeScript type is dropped; if the file cannot be made to parse it falls back to whole-file as above.
-- Names: the declared name, the variable or property an arrow or function expression is assigned to, the method name (`get x` for accessors, the class name for a constructor), `[computed]` for a computed key, else `(anonymous)`. A test checks that the finder reports the same function starts as V8 precise coverage.
+- Names: the declared name, the variable or property an arrow or function expression is assigned to, the method name (`get x` for accessors, the class name for a constructor), `[computed]` for a computed key, else `(anonymous)`. A function in a JSX attribute has the attribute's name (`onClick`). A test checks that the finder reports the same function starts as V8 precise coverage.
 - Cost: instrumenting happens once per file at load, and a counter bump is one typed-array increment per call. Not measured on a real product.
 
 Overhead on Node, measured with a no-op handler on loopback: about 0.04 ms per request without Stalker, 0.11 ms with Stalker, 0.27 ms with Stalker and coverage. Real handlers will see less relative cost, but it is not measured on a real product.
@@ -193,7 +194,7 @@ Function Coverage for Rust services built with `-C instrument-coverage`: a tower
 
 ## eBPF Sensors: OBI and the profiler
 
-Node-level Sensors for any language: OBI (zero-code spans for HTTP/gRPC/SQL, `traceparent` propagation, the Request Key read from `baggage`) and the OpenTelemetry eBPF profiler (continuous CPU profiles), as a Kubernetes DaemonSet (`kubectl apply -k deploy/kubernetes`) or local processes (`scripts/ebpf-local.sh`). They need root or capabilities and a BTF kernel; the eBPF runtime was not run on a real node yet. Everything, privileges included: [docs/ebpf.md](docs/ebpf.md).
+Node-level Sensors for any language: OBI (zero-code spans for HTTP/gRPC/SQL, `traceparent` propagation, the Request Key read from `baggage`) and the OpenTelemetry eBPF profiler (continuous CPU profiles), as a Kubernetes DaemonSet (`kubectl apply -k deploy/kubernetes`) or local processes (`scripts/ebpf-local.sh`). They need root or capabilities and a BTF kernel. `nix build .#kubernetes-test -L` runs both on a cluster in a VM. Everything, privileges included: [docs/ebpf.md](docs/ebpf.md).
 
 ## Releasing
 
@@ -212,7 +213,7 @@ A release is one manual pipeline run; nothing is edited by hand.
 
 It commits the result as `stalker X.Y.Z`, tags that commit `X.Y.Z` and pushes both to `main` with the `CRAM_PUSH_TOKEN` CI variable (a protected, masked project access token named `cram-bump`, role Maintainer, scope `write_repository`, expires 2027-12-01; create a new one before then). If any listed file does not carry the current version, the bump writes nothing and the job lists the offenders.
 
-The tag pipeline then releases `X.Y.Z`: `cram:release` first runs `cram version check stalker --expect "$CI_COMMIT_TAG"` and fails before building if `cram.toml` or a `version_files` entry disagrees with the tag, then builds and publishes the `stalker` binary and moves the `stable` channel, and `npm:publish` pushes `@slopkit/stalker` to the registry (once `cram:release` has passed its check; it skips a version that is already published). The Rust Sensor is released by the tag itself. `nix/package.nix` strips the project's own version from `package-lock.json` before it computes `npmDepsHash`, so a bump never invalidates that hash; update it only when the dependencies change. The examples in this README that name `0.2.0` are written by hand.
+The tag pipeline then releases `X.Y.Z`: `cram:release` first runs `cram version check stalker --expect "$CI_COMMIT_TAG"` and fails before building if `cram.toml` or a `version_files` entry disagrees with the tag, then builds and publishes the `stalker` binary and moves the `stable` channel, and `npm:publish` pushes `@slopkit/stalker` to the registry (once `cram:release` has passed its check; it skips a version that is already published). The Rust Sensor is released by the tag itself. `nix/package.nix` strips the project's own version from `package-lock.json` before it computes `npmDepsHash`, so a bump never invalidates that hash; update it only when the dependencies change. The examples in this README that name `0.3.0` are written by hand.
 
 To add a file that carries the release version, list it in `version_files` in [`cram.toml`](cram.toml). To check locally: `cram bump stalker patch` then `git diff`, and `cram version check stalker`.
 

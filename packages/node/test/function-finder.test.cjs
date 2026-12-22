@@ -62,6 +62,24 @@ test('a source the finder cannot read is not claimed', () => {
   assert.equal(findFunctions('function f() {', {}).ok, false);
 });
 
+test('JSX: only the expressions inside an element are read, and a type is not taken for an element', () => {
+  const names = (src, typescript = false) => {
+    const found = findFunctions(src, { jsx: true, typescript });
+    assert.ok(found.ok, src);
+    return found.functions.map((f) => f.name);
+  };
+  // text and attributes with quotes, braces of strings, slashes, `>` and `=>`
+  assert.deepEqual(names(`const A = () => <p title="it's {" b='"'>don't "stop" // no /* no */ a => b {x}</p>;`), ['A']);
+  assert.deepEqual(names('const B = () => <><i/>{/* } */}{list.map((x) => <b key={x}>{() => x}</b>)}</>;'), ['B', '(anonymous)', '(anonymous)']);
+  assert.deepEqual(names('const C = <Form.Field onSubmit={() => go()} {...rest(function r() {})} data-x={`${(() => 1)()}`} />;'), ['onSubmit', 'r', '(anonymous)']);
+  assert.deepEqual(names('function D() { return a < b ? 1 : c > d }\nfunction E() { return <a>{`${1}`}</a> }'), ['D', 'E']);
+  assert.deepEqual(names('export default <A b=<C d={() => 1}/>>{() => 2}</A>'), ['d', '(anonymous)']);
+  // TypeScript
+  assert.deepEqual(names('type F = <T>(x: T) => T;\nconst g = (x: number) => <p>{x}</p>;', true), ['g']);
+  assert.deepEqual(names('const g = <T,>(x: T) => x;\nconst h = <T extends object>(x: T) => <L<T> of={x}/>;', true), ['g', 'h']);
+  assert.equal(findFunctions('const a = <p>{x}</q>;\nfunction f() {', { jsx: true }).ok, false);
+});
+
 if (hasBun()) {
   test('bun: TypeScript types that look like functions are not instrumented, and no line is added', () => {
     const run = spawnSync('bun', [path.join(__dirname, 'fixtures/instrument-ts.cjs')], { encoding: 'utf8' });

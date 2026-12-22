@@ -16,7 +16,7 @@
 //
 // Every instrumented file is checked: the instrumented text is transpiled by Bun's own
 // transpiler, and a counter that does not survive (it landed in a type) is taken out again. A
-// file that cannot be instrumented (JSX, text the finder cannot read) is left as it was and
+// file that cannot be instrumented (text the finder cannot read) is left as it was and
 // reported as a whole file by the fallback in `coverage.cjs`.
 
 const fs = require('node:fs');
@@ -27,7 +27,8 @@ const GLOBAL = '__stalkerCov';
 const OWN_DIR = path.resolve(__dirname, '..') + path.sep;
 // Bun's printer writes a round index like 10000 as 1e4.
 const COUNTER = new RegExp(`${GLOBAL}\\[([0-9.e+]+)\\]`, 'g');
-const LOADERS = { '.ts': 'ts', '.mts': 'ts', '.cts': 'ts', '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.tsx': 'tsx', '.jsx': 'jsx' };
+// Bun reads JSX in .js files too (not in .mjs or .cjs), so they need the `jsx` loader, not `js`.
+const LOADERS = { '.ts': 'ts', '.mts': 'ts', '.cts': 'ts', '.js': 'jsx', '.mjs': 'js', '.cjs': 'js', '.tsx': 'tsx', '.jsx': 'jsx' };
 
 class LineTable {
   constructor(src) {
@@ -106,11 +107,11 @@ class BunCounters {
    * @returns {string | null} the instrumented text, or null when the file is left as it is
    */
   instrument(file, src, loader) {
-    if (loader === 'jsx' || loader === 'tsx') return null; // the finder does not read JSX
-    const found = findFunctions(src, { typescript: loader === 'ts' });
+    const found = findFunctions(src, { typescript: loader === 'ts' || loader === 'tsx', jsx: loader === 'jsx' || loader === 'tsx' });
     if (!found.ok) return null;
     if (found.functions.length === 0) return src; // nothing to count
-    const transpiler = new Bun.Transpiler({ loader });
+    // `error`: Bun throws its warnings too, and `<a {...props} key={k} />` is only a warning.
+    const transpiler = new Bun.Transpiler({ loader, logLevel: 'error' });
     let live = found.functions;
     const base = this._fns.length;
     for (let round = 0; round < 8; round++) {

@@ -72,15 +72,17 @@ const SERVERS = {
   'node-cjs': (e) => ['node', ['--require', REGISTER_CJS, path.join(ROOT, 'examples/node-server.cjs')], e],
   'node-esm': (e) => ['node', ['--import', REGISTER_MJS, path.join(ROOT, 'examples/node-server.mjs')], e],
   'bun-whole-file': (e) => ['bun', ['--preload', REGISTER_MJS, path.join(ROOT, 'examples/bun-whole-file-server.ts')], e],
+  'bun-early': (e) => ['bun', ['--preload', REGISTER_MJS, 'server.ts'], e, 'examples/bun-early'],
+  'bun-sensor-first': (e) => ['bun', ['--config=sensor-first.toml', 'server.ts'], e, 'examples/bun-early'],
   'bun-ts': (e) => ['bun', ['--preload', REGISTER_MJS, path.join(ROOT, 'examples/bun-ts-server.ts')], e],
   bun: (e) => ['bun', ['--preload', REGISTER_MJS, path.join(ROOT, 'examples/bun-server.ts')], e],
 };
 
 /** Starts an example server under a Sensor. `stop()` sends SIGTERM and waits, which flushes. */
 async function startServer(kind, env = {}) {
-  const [cmd, args, e] = SERVERS[kind](env);
+  const [cmd, args, e, dir = '.'] = SERVERS[kind](env);
   const child = spawn(cmd, args, {
-    cwd: ROOT,
+    cwd: path.join(ROOT, dir),
     env: { ...process.env, PORT: '0', OTEL_SERVICE_NAME: `example-${kind}`, STALKER_FLUSH_INTERVAL_MS: '200', ...e },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

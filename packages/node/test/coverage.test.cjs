@@ -188,22 +188,56 @@ if (hasBun()) {
     assert.ok(records.every((r) => r.granularity === 'function'));
   });
 
-  test('bun: a file that cannot be instrumented is reported whole, the rest per function', async () => {
+  test('bun: JSX is counted per function; a file that cannot be instrumented is reported whole', async () => {
     const receiver = await startReceiver();
     const server = await startServer('bun-whole-file', { STALKER_ENDPOINT: receiver.url, STALKER_COVERAGE: '1' });
+    let widget;
     try {
-      await get(server.port, '/widget', key(1));
+      widget = await get(server.port, '/widget', key(1));
+      await get(server.port, '/quote', key(2));
     } finally {
       await server.stop();
       await receiver.stop();
     }
-    const records = coverage(receiver).filter((r) => r.key.endsWith('step=1') && /examples/.test(r.file));
-    const widget = records.find((r) => r.file.endsWith('widget.tsx'));
-    assert.ok(widget, `widget.tsx is filed (saw ${records.map((r) => r.file)})`);
-    assert.equal(widget.granularity, 'script');
-    assert.deepEqual(widget.functions, []);
-    const own = records.find((r) => r.file.endsWith('bun-whole-file-server.ts'));
+    assert.equal(widget.body.widget, '<ul><li>don\'t "count" <b>a</b> here</li></ul>', 'the JSX renders as it does without Stalker');
+    const find = (step, name) => coverage(receiver).find((r) => r.key.endsWith(`step=${step}`) && r.file.endsWith(name));
+    const tsx = find(1, 'widget.tsx');
+    assert.equal(tsx.granularity, 'function');
+    assert.deepEqual(tsx.functions.map((f) => `${f.name}@${f.line}`), ['h@5', 'Item@8', 'Widget@12', '(anonymous)@14']);
+    const own = find(1, 'bun-whole-file-server.ts');
     assert.equal(own.granularity, 'function');
     assert.ok(own.functions.some((f) => f.name === 'ownFunction'));
+    const whole = find(2, 'unreadable.js');
+    assert.equal(whole.granularity, 'script');
+    assert.deepEqual(whole.functions, []);
+  });
+
+  test('bun: a file that loaded before the Sensor is reported whole, with a warning that names it', async () => {
+    const receiver = await startReceiver();
+    const server = await startServer('bun-early', { STALKER_ENDPOINT: receiver.url, STALKER_COVERAGE: '1' });
+    try {
+      await get(server.port, '/', key(1));
+    } finally {
+      await server.stop();
+      await receiver.stop();
+    }
+    const setup = coverage(receiver).find((r) => r.file.endsWith('bun-early/setup.ts'));
+    assert.equal(setup.granularity, 'script');
+    assert.match(server.stderr(), /loaded before the Sensor.*bun-early\/setup\.ts.*first entry of `preload` in bunfig\.toml/);
+  });
+
+  test('bun: with the Sensor first in bunfig.toml, files of the other preloads are counted per function', async () => {
+    const receiver = await startReceiver();
+    const server = await startServer('bun-sensor-first', { STALKER_ENDPOINT: receiver.url, STALKER_COVERAGE: '1' });
+    try {
+      await get(server.port, '/', key(1));
+    } finally {
+      await server.stop();
+      await receiver.stop();
+    }
+    const setup = coverage(receiver).find((r) => r.file.endsWith('bun-early/setup.ts'));
+    assert.equal(setup.granularity, 'function');
+    assert.deepEqual(setup.functions.map((f) => `${f.name}@${f.line}`), ['fromSetup@2']);
+    assert.doesNotMatch(server.stderr(), /loaded before the Sensor/);
   });
 }
