@@ -9,7 +9,7 @@
 
 [[app]]
 name     = "stalker"
-version  = "0.2.0"
+version  = "0.3.0"
 domain   = "stalker.slopkit.dev"
 channels = ["stable"]
 flake    = ".#stalker"

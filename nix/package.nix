@@ -15,7 +15,7 @@ in
 {
   stalker = buildNpmPackage {
     pname = "stalker";
-    version = "0.2.0";
+    version = "0.3.0";
     # Only the npm workspace: the Rust Sensor, eBPF deploy files, docs and examples are not inputs.
     src = lib.fileset.toSource {
       inherit root;
