@@ -194,7 +194,7 @@ Function Coverage for Rust services built with `-C instrument-coverage`: a tower
 
 ## eBPF Sensors: OBI and the profiler
 
-Node-level Sensors for any language: OBI (zero-code spans for HTTP/gRPC/SQL, `traceparent` propagation, the Request Key read from `baggage`) and the OpenTelemetry eBPF profiler (continuous CPU profiles), as a Kubernetes DaemonSet (`kubectl apply -k deploy/kubernetes`) or local processes (`scripts/ebpf-local.sh`). They need root or capabilities and a BTF kernel; the eBPF runtime was not run on a real node yet. Everything, privileges included: [docs/ebpf.md](docs/ebpf.md).
+Node-level Sensors for any language: OBI (zero-code spans for HTTP/gRPC/SQL, `traceparent` propagation, the Request Key read from `baggage`) and the OpenTelemetry eBPF profiler (continuous CPU profiles), as a Kubernetes DaemonSet (`kubectl apply -k deploy/kubernetes`) or local processes (`scripts/ebpf-local.sh`). They need root or capabilities and a BTF kernel. `nix build .#kubernetes-test -L` runs both on a cluster in a VM. Everything, privileges included: [docs/ebpf.md](docs/ebpf.md).
 
 ## Releasing
 
