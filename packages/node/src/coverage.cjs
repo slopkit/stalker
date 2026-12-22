@@ -18,7 +18,7 @@
 // Bun: JavaScriptCore's precise coverage reports no function names and offsets into text Stalker
 // cannot read, so under Bun the function entries are counted by instrumenting the product's files
 // as they load (`bun-coverage.cjs`). The records have the same shape. A file that cannot be
-// instrumented (JSX) is reported whole (`granularity=script`, empty `functions`) from JavaScriptCore's
+// instrumented, or that was loaded before the Sensor, is reported whole (`granularity=script`, empty `functions`) from JavaScriptCore's
 // precise coverage, which is started only when such a file appears.
 
 const fs = require('node:fs');
@@ -31,6 +31,8 @@ const { logs, propagation, ROOT_CONTEXT, SeverityNumber, SpanKind } = require('@
 const SIGNAL = 'function_coverage';
 const FUNCTIONS_PER_RECORD = 120; // keeps one record far below rat's 32 KiB body limit
 const OWN_DIR = pathToFileURL(path.resolve(__dirname, '..')).href;
+const REGISTER = path.resolve(__dirname, '../register.mjs');
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 
 class Lines {
   constructor() {
@@ -94,13 +96,16 @@ class CoverageTracker {
     this._timer = null;
     this._session = null;
     this._counters = null; // Bun: the function entry counters
-    this._wholeFiles = new Set(); // Bun: files left uninstrumented, reported per file
+    this._wholeFiles = new Set(); // Bun: files not instrumented, reported per file
   }
 
   start() {
     if (this._isBun) {
       this._counters = installBunCounters(this._cfg, (file) => this._wholeFile(file));
-      if (this._counters) return true;
+      if (this._counters) {
+        this._reportEarlyFiles();
+        return true;
+      }
       // This Bun cannot instrument: report every file whole.
     }
     return this._startSession();
@@ -128,6 +133,23 @@ class CoverageTracker {
       this._post('Profiler.takePreciseCoverage'),
     ]).then(() => true, fail);
     return true;
+  }
+
+  /**
+   * Bun: product files that loaded before this Sensor cannot be instrumented any more. Bun runs the
+   * preloads of `bunfig.toml` before those of the command line, so this happens when one of them
+   * imports product code. JavaScriptCore still sees the functions that run for the first time from
+   * now on, so these files are reported whole, and the user is told how to get all of it.
+   */
+  _reportEarlyFiles() {
+    const early = Object.keys(require.cache).filter((file) => SOURCE_FILE.test(file) && wantedScript(pathToFileURL(file).href, this._cfg.coverageDeps));
+    if (early.length === 0) return;
+    for (const file of early) this._wholeFile(file);
+    const shown = early.slice(0, 3).join(', ') + (early.length > 3 ? ` and ${early.length - 3} more` : '');
+    console.warn(
+      `[stalker] loaded before the Sensor, so their functions are not counted: ${shown}. ` +
+        `Make the Sensor the first entry of \`preload\` in bunfig.toml: "${REGISTER}"`,
+    );
   }
 
   /** Bun: a product file that could not be instrumented. Whole-file data starts with the first one. */

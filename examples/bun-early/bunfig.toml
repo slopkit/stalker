@@ -1,0 +1,4 @@
+# Bun runs these before a `--preload` of the command line, so Stalker comes too late for setup.ts.
+# To count its functions, make Stalker the first entry:
+#   preload = ["@slopkit/stalker/register", "./setup.ts"]
+preload = ["./setup.ts"]

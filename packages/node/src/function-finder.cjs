@@ -13,7 +13,8 @@
 // caller must check the result: `bun-coverage.cjs` transpiles the instrumented text and keeps only
 // the counters that survive, and falls back to per-file data when the text no longer parses.
 //
-// Not supported (the caller falls back to the whole file): JSX.
+// JSX: an element becomes one template-like token run. `<a b={x}>{y}</a>` is read the way
+// `${x}${y}` is, so the walk sees only the expressions inside it.
 
 const CONTROL = new Set([
   'if', 'for', 'while', 'switch', 'catch', 'with', 'return', 'typeof', 'void', 'delete', 'new', 'in', 'of',
@@ -30,21 +31,150 @@ const CLOSE = { ')': '(', ']': '[', '}': '{' };
 const isIdStart = (c) => /[\p{ID_Start}$_]/u.test(c) || c === '\\';
 const isIdPart = (c) => /[\p{ID_Continue}$‌‍]/u.test(c);
 
+// After these keywords a `<` can start a JSX element.
+const JSX_AFTER_WORD = new Set([...REGEX_AFTER_WORD, 'default']);
+// How many times a `<` may turn out not to be JSX before the file is given up on.
+const MAX_JSX_RETRIES = 500;
+
+/**
+ * Scans one JSX element, up to its end or the next `{` expression. `frames` holds the open
+ * elements ({name, inTag}); an empty one starts at the `<` at `from`. `frames` is updated.
+ * @returns {{end: number, done: boolean, attr?: string} | null} `attr` is the attribute the
+ *   expression is the value of; null when the text is not JSX.
+ */
+function scanJsx(src, from, frames) {
+  const n = src.length;
+  let i = from;
+  const blank = () => {
+    for (;;) {
+      while (i < n && /\s/.test(src[i])) i++;
+      if (src.startsWith('//', i)) while (i < n && src[i] !== '\n') i++;
+      else if (src.startsWith('/*', i)) {
+        const end = src.indexOf('*/', i + 2);
+        i = end < 0 ? n : end + 2;
+      } else return;
+    }
+  };
+  const name = () => {
+    const s = i;
+    while (i < n && (isIdPart(src[i]) || src[i] === '-' || src[i] === ':' || src[i] === '.')) i++;
+    return src.slice(s, i);
+  };
+  // Reads `<name` or `<` of a fragment, with type arguments.
+  const open = () => {
+    i++;
+    blank();
+    const tag = name();
+    if (tag === '' && src[i] !== '>') return false;
+    if (src[i] === '<') {
+      let depth = 0;
+      for (; i < n; i++) {
+        if (src[i] === '<') depth++;
+        else if (src[i] === '>' && src[i - 1] !== '=' && --depth === 0) break;
+      }
+      i++;
+    }
+    frames.push({ name: tag, inTag: true });
+    return true;
+  };
+  if (frames.length === 0 && !open()) return null;
+  let attr;
+  while (i < n) {
+    const top = frames[frames.length - 1];
+    if (top.inTag) {
+      blank();
+      const c = src[i];
+      if (c === '>') {
+        i++;
+        top.inTag = false;
+      } else if (c === '/') {
+        i++;
+        blank();
+        if (src[i] !== '>') return null;
+        i++;
+        frames.pop();
+        if (frames.length === 0) return { end: i, done: true };
+      } else if (c === '{') {
+        return { end: i + 1, done: false, attr };
+      } else {
+        attr = name();
+        if (attr === '') return null;
+        blank();
+        if (src[i] !== '=') {
+          attr = undefined;
+          continue;
+        }
+        i++;
+        blank();
+        if (src[i] === '"' || src[i] === "'") {
+          const end = src.indexOf(src[i], i + 1);
+          if (end < 0) return null;
+          i = end + 1;
+        } else if (src[i] === '<') {
+          if (!open()) return null;
+        } else if (src[i] !== '{') return null;
+        else return { end: i + 1, done: false, attr };
+        attr = undefined;
+      }
+      continue;
+    }
+    // children
+    while (i < n && src[i] !== '<' && src[i] !== '{') i++;
+    if (i >= n) return null;
+    if (src[i] === '{') return { end: i + 1, done: false };
+    const start = i;
+    i++;
+    blank();
+    if (src[i] !== '/') {
+      i = start;
+      if (!open()) return null;
+      continue;
+    }
+    i++;
+    blank();
+    if (name() !== top.name) return null;
+    blank();
+    if (src[i] !== '>') return null;
+    i++;
+    frames.pop();
+    if (frames.length === 0) return { end: i, done: true };
+  }
+  return null;
+}
+
 /**
  * Splits source into tokens: {t, v, s, e, nl}. `t` is one of
  * id, num, str, re, tpl (a template without substitutions), tplHead, tplMid, tplTail, p.
- * Returns null when the text cannot be tokenized consistently.
+ * With `jsx`, an element is a tpl, or a tplHead...tplTail run whose substitutions are its `{}`
+ * expressions. Returns null when the text cannot be tokenized consistently.
  */
-function tokenize(src) {
+function tokenize(src, { jsx = false } = {}) {
+  // Whether a `<` starts an element or a type (`type F = <T>(x: T) => T`) shows only later, when
+  // the element does not end. So each open element is an attempt that can be taken back: the
+  // lexer returns the offset of the innermost one that failed, and the text is read again with
+  // that `<` as a plain token.
+  const plain = new Set();
+  for (let round = 0; round <= MAX_JSX_RETRIES; round++) {
+    const { tokens, failed } = lex(src, jsx, plain);
+    if (tokens) return tokens;
+    if (failed === undefined) return null;
+    plain.add(failed);
+  }
+  return null;
+}
+
+function lex(src, jsx, plain) {
+  const elements = []; // the JSX elements being read: {s, frames}
   const tokens = [];
-  const braces = []; // 'b' for a plain brace, 't' for the brace of a template substitution
+  const braces = []; // 'b' for a plain brace, 't' for a template substitution, 'j' for a JSX expression
   const n = src.length;
   let i = 0;
   let nl = false;
   if (src.startsWith('#!')) while (i < n && src[i] !== '\n') i++;
 
-  const push = (t, v, s, e) => {
-    tokens.push({ t, v, s, e, nl });
+  const fail = () => ({ tokens: null, failed: elements.length ? elements[elements.length - 1].s : undefined });
+  const push = (t, v, s, e, attr) => {
+    tokens.push(attr === undefined ? { t, v, s, e, nl } : { t, v, s, e, nl, attr });
     nl = false;
   };
 
@@ -78,6 +208,28 @@ function tokenize(src) {
     return null;
   };
 
+  const jsxAllowed = () => {
+    const prev = tokens[tokens.length - 1];
+    return prev && prev.t === 'id' ? JSX_AFTER_WORD.has(prev.v) : regexAllowed();
+  };
+  // `<T,>` and `<T extends U>` are type parameters of an arrow function, as in TypeScript's own rule.
+  const typeParameters = (at) => /^<\s*(const\s+)?[\w$]+\s*(,|extends\s+[^=>/\s])/.test(src.slice(at, at + 200));
+
+  // Reads on in the innermost element. False when it is not one after all.
+  const element = (first, s, from) => {
+    const r = scanJsx(src, from, elements[elements.length - 1].frames);
+    if (!r) return false;
+    i = r.end;
+    if (r.done) {
+      elements.pop();
+      push(first ? 'tpl' : 'tplTail', '`', s, i);
+    } else {
+      braces.push('j');
+      push(first ? 'tplHead' : 'tplMid', '${', s, i, r.attr);
+    }
+    return true;
+  };
+
   while (i < n) {
     const c = src[i];
     if (c === '\n' || c === '\r' || c === ' ' || c === ' ') {
@@ -95,7 +247,7 @@ function tokenize(src) {
     }
     if (c === '/' && src[i + 1] === '*') {
       const end = src.indexOf('*/', i + 2);
-      if (end < 0) return null;
+      if (end < 0) return fail();
       if (/[\n\r]/.test(src.slice(i, end))) nl = true;
       i = end + 2;
       continue;
@@ -105,17 +257,17 @@ function tokenize(src) {
       i++;
       while (i < n && src[i] !== c) {
         if (src[i] === '\\') i++;
-        else if (src[i] === '\n') return null;
+        else if (src[i] === '\n') return fail();
         i++;
       }
-      if (i >= n) return null;
+      if (i >= n) return fail();
       i++;
       push('str', src.slice(s, i), s, i);
       continue;
     }
     if (c === '`') {
       const r = scanTemplate(i + 1);
-      if (!r) return null;
+      if (!r) return fail();
       i = r.end;
       if (r.tail) push('tpl', '`', s, i);
       else {
@@ -129,14 +281,14 @@ function tokenize(src) {
       let inClass = false;
       while (i < n) {
         const d = src[i];
-        if (d === '\n') return null;
+        if (d === '\n') return fail();
         if (d === '\\') i++;
         else if (d === '[') inClass = true;
         else if (d === ']') inClass = false;
         else if (d === '/' && !inClass) break;
         i++;
       }
-      if (i >= n) return null;
+      if (i >= n) return fail();
       i++;
       while (i < n && isIdPart(src[i])) i++;
       push('re', '/', s, i);
@@ -154,6 +306,11 @@ function tokenize(src) {
       push('id', src.slice(s, i), s, i);
       continue;
     }
+    if (jsx && c === '<' && !plain.has(i) && jsxAllowed() && !typeParameters(i)) {
+      elements.push({ s, frames: [] });
+      if (!element(true, s, i)) return fail();
+      continue;
+    }
     // Punctuators. Only the ones the walk needs are joined.
     const two = src.slice(i, i + 2);
     const three = src.slice(i, i + 3);
@@ -169,10 +326,13 @@ function tokenize(src) {
     } else if (two === '??' || two === '&&' || two === '||') {
       i += 2;
       push('p', two, s, i);
+    } else if (c === '}' && braces[braces.length - 1] === 'j') {
+      braces.pop();
+      if (!element(false, s, i + 1)) return fail();
     } else if (c === '}' && braces[braces.length - 1] === 't') {
       braces.pop();
       const r = scanTemplate(i + 1);
-      if (!r) return null;
+      if (!r) return fail();
       i = r.end;
       if (r.tail) push('tplTail', '`', s, i);
       else {
@@ -182,7 +342,7 @@ function tokenize(src) {
     } else {
       if (c === '{') braces.push('b');
       else if (c === '}') {
-        if (braces.pop() !== 'b') return null;
+        if (braces.pop() !== 'b') return fail();
       }
       // `==`, `<=`, `+=` and friends: one token, so that `=` alone means assignment.
       if ('=!<>+-*/%&|^'.includes(c) && src[i + 1] === '=' && src[i + 2] !== '>') {
@@ -194,7 +354,7 @@ function tokenize(src) {
       }
     }
   }
-  return braces.length === 0 ? tokens : null;
+  return braces.length === 0 ? { tokens } : fail();
 }
 
 /** Pairs brackets. match[i] is the index of the partner of the bracket at i, else -1. */
@@ -218,10 +378,10 @@ function pairBrackets(tokens) {
 }
 
 class Finder {
-  constructor(src, { typescript }) {
+  constructor(src, { typescript, jsx }) {
     this.src = src;
     this.ts = typescript;
-    this.tokens = tokenize(src);
+    this.tokens = tokenize(src, { jsx });
     this.match = this.tokens ? pairBrackets(this.tokens) : null;
     this.functions = [];
     this.angleOpen = new Map(); // index of a closing `>` -> index of its `<`
@@ -366,6 +526,7 @@ class Finder {
   inferName(headIndex) {
     const T = this.tokens;
     const p = T[headIndex - 1];
+    if (p && p.attr) return p.attr; // <a onClick={() => ...}>
     if (p && p.t === 'p' && p.v === '=' && this.assigned.has(headIndex - 1)) return this.assigned.get(headIndex - 1);
     if (p && p.t === 'p' && (p.v === '=' || p.v === ':')) {
       const k = T[headIndex - 2];
@@ -677,13 +838,13 @@ class Finder {
 
 /**
  * @param {string} src
- * @param {{typescript?: boolean}} opts
+ * @param {{typescript?: boolean, jsx?: boolean}} opts
  * @returns {{ok: boolean, functions: Array<{kind: string, name: string, start: number, at: number, mode: 'stmt'|'expr'}>}}
  *   `start` is the source offset where the function begins, `at` where a counter goes. Offsets are
  *   UTF-16 code units, like `String.prototype.slice`.
  */
 function findFunctions(src, opts = {}) {
-  const finder = new Finder(src, { typescript: !!opts.typescript });
+  const finder = new Finder(src, { typescript: !!opts.typescript, jsx: !!opts.jsx });
   if (!finder.ok) return { ok: false, functions: [] };
   try {
     return { ok: true, functions: finder.run() };
