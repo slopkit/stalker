@@ -6,14 +6,14 @@ Vocabulary: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). Develop
 
 ## Install
 
-Release 0.2.0 ships three ways to use Stalker. The repositories are public and none of them needs an account.
+Release 0.3.0 ships three ways to use Stalker. The repositories are public and none of them needs an account.
 
 **The `stalker` CLI (Node and Bun, no change to the product):** a single Linux x86-64 binary with its own runtime, from the update channel on stalker.slopkit.dev.
 
 ```console
 $ curl -fsSL https://stalker.slopkit.dev/install.sh | sh
 $ stalker --version
-stalker 0.2.0
+stalker 0.3.0
 $ stalker update          # later
 ```
 
@@ -26,14 +26,14 @@ $ stalker update          # later
 ```
 
 ```console
-$ npm install @slopkit/stalker@0.2.0
+$ npm install @slopkit/stalker@0.3.0
 ```
 
 **Rust:** `stalker-rust` is not on crates.io. Depend on the release tag from the repository:
 
 ```toml
 [dependencies]
-stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag = "0.2.0" }
+stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag = "0.3.0" }
 ```
 
 Cargo finds the crate in `packages/rust`. Usage: [docs/rust.md](docs/rust.md).
@@ -213,7 +213,7 @@ A release is one manual pipeline run; nothing is edited by hand.
 
 It commits the result as `stalker X.Y.Z`, tags that commit `X.Y.Z` and pushes both to `main` with the `CRAM_PUSH_TOKEN` CI variable (a protected, masked project access token named `cram-bump`, role Maintainer, scope `write_repository`, expires 2027-12-01; create a new one before then). If any listed file does not carry the current version, the bump writes nothing and the job lists the offenders.
 
-The tag pipeline then releases `X.Y.Z`: `cram:release` first runs `cram version check stalker --expect "$CI_COMMIT_TAG"` and fails before building if `cram.toml` or a `version_files` entry disagrees with the tag, then builds and publishes the `stalker` binary and moves the `stable` channel, and `npm:publish` pushes `@slopkit/stalker` to the registry (once `cram:release` has passed its check; it skips a version that is already published). The Rust Sensor is released by the tag itself. `nix/package.nix` strips the project's own version from `package-lock.json` before it computes `npmDepsHash`, so a bump never invalidates that hash; update it only when the dependencies change. The examples in this README that name `0.2.0` are written by hand.
+The tag pipeline then releases `X.Y.Z`: `cram:release` first runs `cram version check stalker --expect "$CI_COMMIT_TAG"` and fails before building if `cram.toml` or a `version_files` entry disagrees with the tag, then builds and publishes the `stalker` binary and moves the `stable` channel, and `npm:publish` pushes `@slopkit/stalker` to the registry (once `cram:release` has passed its check; it skips a version that is already published). The Rust Sensor is released by the tag itself. `nix/package.nix` strips the project's own version from `package-lock.json` before it computes `npmDepsHash`, so a bump never invalidates that hash; update it only when the dependencies change. The examples in this README that name `0.3.0` are written by hand.
 
 To add a file that carries the release version, list it in `version_files` in [`cram.toml`](cram.toml). To check locally: `cram bump stalker patch` then `git diff`, and `cram version check stalker`.
 
