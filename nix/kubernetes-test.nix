@@ -9,7 +9,7 @@
   lib,
   dockerTools,
   buildGoModule,
-  nodejs-slim,
+  nodejs-slim_26,
   writeText,
 }:
 let
@@ -47,7 +47,7 @@ let
     name = "test.local/product";
     tag = "local";
     contents = [
-      nodejs-slim
+      nodejs-slim_26
       api
     ];
     extraCommands = "mkdir app && cp ${./kubernetes-test}/*.js app/";

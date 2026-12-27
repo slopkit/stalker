@@ -8,7 +8,7 @@
 # `stalker run` puts that package's preload on the user's own `node` or `bun`: the
 # bundled Node (the slim build, without npm) runs only the CLI, so the product keeps
 # its own runtime.
-{ lib, buildNpmPackage, jq, makeBinaryWrapper, nodejs_24, nodejs-slim_24 }:
+{ lib, buildNpmPackage, jq, makeBinaryWrapper, nodejs_26, nodejs-slim_26 }:
 let
   root = ../.;
 in
@@ -25,7 +25,7 @@ in
         (root + "/packages/node")
       ];
     };
-    nodejs = nodejs_24;
+    nodejs = nodejs_26;
     npmDepsHash = "sha256-Ha66Y0YPdv4PN8uNy7+Nt9JwjNiy1T7UtTTIK2mIVwE=";
     # `npmDepsHash` covers package-lock.json, and that file states the workspace's own
     # version, which `cram bump` rewrites. Take the project versions out of the lockfile the
@@ -50,13 +50,13 @@ in
       rmdir --ignore-fail-on-non-empty node_modules/@slopkit
       rm -rf node_modules/.bin
       # The build patched the shebangs of the dependencies' scripts to the full Node; undo it so the closure keeps only the slim one.
-      grep -rlI '^#!${nodejs_24}/bin/node' node_modules | xargs -r sed -i '1s|^#!.*|#!/usr/bin/env node|'
+      grep -rlI '^#!${nodejs_26}/bin/node' node_modules | xargs -r sed -i '1s|^#!.*|#!/usr/bin/env node|'
       cp -r node_modules "$dest/"
       # No PATH prefix: `stalker run` finds the product's node and bun on the user's PATH, and
       # drops the bundled Node's directory from it (cram adds every closure `bin` to PATH).
-      makeBinaryWrapper ${nodejs-slim_24}/bin/node $out/bin/stalker \
+      makeBinaryWrapper ${nodejs-slim_26}/bin/node $out/bin/stalker \
         --add-flags "$dest/bin/stalker.cjs" \
-        --set STALKER_OWN_NODE_DIR ${nodejs-slim_24}/bin
+        --set STALKER_OWN_NODE_DIR ${nodejs-slim_26}/bin
       runHook postInstall
     '';
     meta = {
