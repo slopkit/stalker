@@ -19,3 +19,10 @@ tower-service = "0.3"
 tokio = { version = "1", features = ["sync", "rt", "time", "macros", "rt-multi-thread", "net", "io-util"] }
 
 [workspace]
+
+# Full debug info is most of target/. Panics keep file and line for our own code.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
