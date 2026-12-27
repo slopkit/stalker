@@ -76,9 +76,7 @@ test:
     - out="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#stalker)"
     - "\"$out/bin/stalker\" --version"
     # The packaged CLI runs the runner's own node with the preload on it.
-    - |
-      nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_26 -c \
-        "$out/bin/stalker" run -- node -e 'process.env.NODE_OPTIONS.includes("register.mjs") || process.exit(1)'
+    - nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_26 -c "$out/bin/stalker" run -- node -e 'process.env.NODE_OPTIONS.includes("register.mjs") || process.exit(1)'
 
 # Run Protector's check on the Nix runner, as slopkit/cram does: the Execution
 # Shell is substituted from cache.slopkit.dev, which other runners cannot use.
