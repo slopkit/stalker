@@ -1,5 +1,7 @@
 # SlopKit Stalker
 
+[![AI:X, written by AI](https://img.shields.io/badge/AI-EXECUTE-grey?style=flat&logoSize=auto&labelColor=13171f)](https://wito.dev/blog/my-ai-philosophy)
+
 Code-free observability sensors (traces, logs, metrics, profiles, per-request function coverage) that send everything to rat.
 
 Vocabulary: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). Developed inside the [stack-hunt](https://gitlab.techtailors.net/slopkit/stack-hunt) pot stack.
