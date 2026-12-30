@@ -16,7 +16,7 @@ The Node/Bun Sensor must load without product code changes: `node --require`, `n
 - A span processor and a log processor copy baggage entries onto the span or record as attributes (all keys by default, `STALKER_BAGGAGE_KEYS` narrows it), and write `service.name` as an attribute because rat drops the resource.
 - `console.*` calls are forwarded as log records, inside the active trace context. This is the only code-free log source for products that do not use pino, winston or bunyan.
 - On Bun, the preload wraps `Bun.serve` (`fetch` and `routes` handlers) and the global `fetch` with spans and header propagation, using the OpenTelemetry API.
-- ES module instrumentation on Node uses `module.register` with `@opentelemetry/instrumentation/hook.mjs`, which the preload does itself, so no `--experimental-loader` flag is needed.
+- ES module instrumentation on Node uses the loader hooks of `import-in-the-middle`, which the preload registers itself, so no `--experimental-loader` flag is needed. It registers the synchronous hooks (`module.registerHooks`) where they work: Node 22.22.3, 24.11.1, 25.1.0, 26.0.0 and newer. Older versions get `module.register` with `@opentelemetry/instrumentation/hook.mjs`, which Node 26 deprecates.
 
 ## Alternatives considered
 
