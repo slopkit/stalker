@@ -20,12 +20,21 @@ function trimSlash(url) {
   return url.replace(/\/+$/, '');
 }
 
+/** A value that is not valid percent-encoding, such as `100%`, was not encoded: use it as written. */
+function decode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function parseHeaders(raw) {
   const out = {};
   for (const part of (raw ?? '').split(',')) {
     const i = part.indexOf('=');
     if (i <= 0) continue;
-    out[part.slice(0, i).trim().toLowerCase()] = decodeURIComponent(part.slice(i + 1).trim());
+    out[part.slice(0, i).trim().toLowerCase()] = decode(part.slice(i + 1).trim());
   }
   return out;
 }
