@@ -63,6 +63,8 @@ include:
 
 test:
   stage: test
+  # Starts with protector:check instead of waiting for it.
+  needs: []
   tags: [nix]
   variables:
     # The smoke test runs `stalker run`: its usage telemetry must not reach the hosted collector.
