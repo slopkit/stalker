@@ -2,6 +2,10 @@
 'use strict';
 // The `stalker` CLI: `stalker run -- <command>` starts a Node or Bun service with
 // the Stalker Sensor attached, with no install into the product.
+//
+// This script is the npm `bin`. The packaged binary (the Nix package and the cram artifact) runs
+// packages/cli instead, a Rust program that does the same, case for case, without carrying a Node.
+// test/cli-parity.test.cjs runs both and compares them: change the two together.
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { version } = require('../package.json');
@@ -43,11 +47,6 @@ duration, version, OS and architecture, never arguments. Turn it off with
  * The environment for the child: `env` plus the Sensor preload in NODE_OPTIONS and BUN_OPTIONS,
  * after any options the user already set.
  *
- * A packaged `stalker` (the Nix package and the cram binary) bundles its own Node to run this script
- * and names that Node's directory in STALKER_OWN_NODE_DIR. cram puts it at the front of PATH, so it
- * is taken out here: the product must get the `node` the user has, not ours. The variable is
- * internal and is not passed on.
- *
  * Node loads `register.mjs` with `--import`: it registers the ES module hook and then starts the
  * Sensor, so it covers CommonJS and ES module products with one flag. Bun gets `--preload=<path>`
  * with an equals sign, because `bun run` rejects the two-argument form when it comes from
@@ -55,11 +54,8 @@ duration, version, OS and architecture, never arguments. Turn it off with
  */
 function sensorEnv(env) {
   const join = (existing, flag) => (existing ? `${existing} ${flag}` : flag);
-  const { STALKER_OWN_NODE_DIR: ownNodeDir, ...rest } = env;
-  const PATH = ownNodeDir && env.PATH ? env.PATH.split(path.delimiter).filter((dir) => dir !== ownNodeDir).join(path.delimiter) : env.PATH;
   return {
-    ...rest,
-    ...(PATH === undefined ? {} : { PATH }),
+    ...env,
     NODE_OPTIONS: join(env.NODE_OPTIONS, `--import=${REGISTER_MJS}`),
     BUN_OPTIONS: join(env.BUN_OPTIONS, `--preload=${REGISTER_MJS}`),
   };

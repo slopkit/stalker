@@ -14,3 +14,4 @@ Accepted ADRs for SlopKit Stalker. Vocabulary: [`../../CONTEXT.md`](../../CONTEX
 | [2026-12-04](./2026-12-04-bun-function-counters-adr.md) | Bun Function Coverage counts function entries with an `onLoad` instrumentation hook |
 | [2026-12-05](./2026-12-05-stalker-cli-adr.md) | The `stalker` CLI is a Node script in `@slopkit/stalker`, shipped through cram |
 | [2026-12-20](./2026-12-20-cli-telemetry-adr.md) | The `stalker` CLI sends anonymous command telemetry; the Sensor never does |
+| [2026-12-30](./2026-12-30-rust-cli-in-the-binary-adr.md) | The `stalker` binary runs a Rust CLI; the Node script stays the npm `bin` |

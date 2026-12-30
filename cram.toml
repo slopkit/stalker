@@ -14,9 +14,15 @@ domain   = "stalker.slopkit.dev"
 channels = ["stable"]
 flake    = ".#stalker"
 bin      = "bin/stalker"
+# `bin/stalker` is a static executable that finds the Sensor from where it is itself, so it
+# runs from the unpacked store with no bwrap or proot: the product `stalker run` starts is
+# not sandboxed or traced, and reads the Sensor at its real path.
+relocatable = true
 version_files = [
   "nix/package.nix",
   "package-lock.json",
+  "packages/cli/Cargo.toml",
+  "packages/cli/Cargo.lock",
   "packages/node/package.json",
   "packages/rust/Cargo.toml",
   "packages/rust/Cargo.lock",

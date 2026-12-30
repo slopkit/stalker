@@ -10,7 +10,7 @@ Vocabulary: [CONTEXT.md](CONTEXT.md). Decisions: [docs/adr/](docs/adr/). Develop
 
 Release 0.3.0 ships three ways to use Stalker. The repositories are public and none of them needs an account.
 
-**The `stalker` CLI (Node and Bun, no change to the product):** a single Linux x86-64 binary with its own runtime, from the update channel on stalker.slopkit.dev.
+**The `stalker` CLI (Node and Bun, no change to the product):** a single Linux x86-64 binary, from the update channel on stalker.slopkit.dev. It carries the Sensor and no runtime: your service runs on the `node` or `bun` you already have.
 
 ```console
 $ curl -fsSL https://stalker.slopkit.dev/install.sh | sh
@@ -40,7 +40,7 @@ stalker-rust = { git = "https://gitlab.techtailors.net/slopkit/stalker.git", tag
 
 Cargo finds the crate in `packages/rust`. Usage: [docs/rust.md](docs/rust.md).
 
-A tag `X.Y.Z` on this repository releases all three at `X.Y.Z`. CI checks that the tag equals the version in `cram.toml` and every file it lists in `version_files`, then packs the `stalker` binary (`nix build .#stalker`, a cram release), moves the `stable` channel, and publishes `@slopkit/stalker` to the registry. [The decision](docs/adr/2026-12-05-stalker-cli-adr.md). How to cut one: [Releasing](#releasing).
+A tag `X.Y.Z` on this repository releases all three at `X.Y.Z`. CI checks that the tag equals the version in `cram.toml` and every file it lists in `version_files`, then packs the `stalker` binary (`nix build .#stalker`, a cram release), moves the `stable` channel, and publishes `@slopkit/stalker` to the registry. The decisions: [the CLI](docs/adr/2026-12-05-stalker-cli-adr.md), [what the binary runs](docs/adr/2026-12-30-rust-cli-in-the-binary-adr.md). How to cut one: [Releasing](#releasing).
 
 ## The `stalker` CLI
 
@@ -56,6 +56,8 @@ $ stalker --help
 `stalker run` adds the Sensor's preload to `NODE_OPTIONS` (`--import=<register.mjs>`) and `BUN_OPTIONS` (`--preload=<register.mjs>`), after any options you already set, and runs the command with every other variable unchanged, so the `STALKER_*` settings below work as they do without the CLI. The command runs on your own `node` or `bun`. `stalker` forwards SIGINT, SIGTERM and SIGHUP, and exits with the command's exit code (128 plus the signal number if a signal ended it, 127 if the command does not exist).
 
 The preload reaches every Node or Bun process the command starts, so `stalker run -- npm start` attaches the Sensor to `npm` as well as to the server.
+
+There are two implementations that do the same: the binary runs `packages/cli` (Rust, a static executable), and the npm package's `bin` is `packages/node/bin/stalker.cjs`. Change them together; `packages/node/test/cli-parity.test.cjs` runs every case in both and compares.
 
 ### Telemetry
 
@@ -209,6 +211,8 @@ A release is one manual pipeline run; nothing is edited by hand.
 
 - `nix/package.nix`
 - `package-lock.json`
+- `packages/cli/Cargo.toml`
+- `packages/cli/Cargo.lock`
 - `packages/node/package.json`
 - `packages/rust/Cargo.toml`
 - `packages/rust/Cargo.lock`
@@ -229,6 +233,8 @@ $ npm run test:ebpf:rat    # plus real Collector -> real rat, and an OTLP profil
 ```
 
 `npm test` sets `DO_NOT_TRACK=1`, so the CLI's telemetry never leaves a test run; the telemetry test sends to a local receiver.
+
+`npm test` includes the parity test of the two CLIs. It builds `packages/cli` with `cargo build`, or takes the executable `STALKER_RUST_CLI` names, as CI does with the Nix package: `STALKER_RUST_CLI="$(nix build --no-link --print-out-paths .#stalker)/bin/stalker" node --test packages/node/test/cli-parity.test.cjs`. Without cargo and without the variable it is skipped.
 
 The integration tests start the example servers under Node CJS, Node ESM and Bun, send a request with `traceparent` and `baggage`, and check the spans (parents, baggage attributes), the propagated headers and the log record. The fake receiver behaves like rat: JSON only, no gzip, 32 KiB limit, optional Basic auth. `npm run test:rat` uses `RAT_DIR` (default `../analytics`) and reads the stored rows back over Quack.
 

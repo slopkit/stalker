@@ -87,15 +87,6 @@ test('run starts with only the preload when the options were not set', () => {
   assert.equal(r.stdout.trim(), `--import=${REGISTER_MJS}|--preload=${REGISTER_MJS}`);
 });
 
-test('run takes the CLI\'s own Node directory off PATH and does not pass STALKER_OWN_NODE_DIR on', () => {
-  const own = '/opt/stalker-own-node/bin';
-  const r = stalker(['run', '--', 'sh', '-c', 'echo "$PATH|${STALKER_OWN_NODE_DIR-unset}"'], {
-    env: { STALKER_OWN_NODE_DIR: own, PATH: `${own}:${process.env.PATH}` },
-  });
-  assert.equal(r.status, 0);
-  assert.equal(r.stdout.trim(), `${process.env.PATH}|unset`);
-});
-
 /** Starts `stalker run -- <runtime> <example>` and waits for the example's `listening <port>` line. */
 async function startUnderStalker(runtime, args, env) {
   const child = spawn(process.execPath, [CLI, 'run', '--', runtime, ...args], {

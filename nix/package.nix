@@ -3,19 +3,50 @@
 # this one without evaluating its flake.
 #
 # Laid out as
-#   $out/bin/stalker                                  the CLI (a Node script, run by the bundled Node)
+#   $out/bin/stalker                                  the CLI (packages/cli, a static Rust binary)
 #   $out/lib/node_modules/@slopkit/stalker            the Sensor, with its production dependencies
-# `stalker run` puts that package's preload on the user's own `node` or `bun`: the
-# bundled Node (the slim build, without npm) runs only the CLI, so the product keeps
-# its own runtime.
-{ lib, buildNpmPackage, jq, makeBinaryWrapper, nodejs_26, nodejs-slim_26 }:
+# `stalker run` puts that package's preload on the user's own `node` or `bun`. The CLI finds
+# the Sensor from where it is itself, and the output refers to no other store path: no Node,
+# glibc or ICU ships with it.
+{
+  lib,
+  buildNpmPackage,
+  jq,
+  nodejs_26,
+  pkgsStatic,
+}:
 let
   root = ../.;
+  version = "0.3.0";
+  # The CLI as a static musl executable. It starts with no loader and no library from the
+  # store, which is what lets cram run it in place (`relocatable` in cram.toml).
+  cli = pkgsStatic.rustPlatform.buildRustPackage {
+    pname = "stalker-cli";
+    inherit version;
+    src = lib.fileset.toSource {
+      root = root + "/packages/cli";
+      fileset = lib.fileset.unions [
+        (root + "/packages/cli/Cargo.toml")
+        (root + "/packages/cli/Cargo.lock")
+        (root + "/packages/cli/src")
+      ];
+    };
+    cargoLock = {
+      lockFile = root + "/packages/cli/Cargo.lock";
+      # Git dependencies need their source hash.
+      outputHashes."slopkit-analytics-0.3.1" = "sha256-4BQd4jjBqKrv/FbV+tPV1hdH/SANthUTe1yLYdNQ9+k=";
+    };
+    # Its tests are packages/node/test/cli-parity.test.cjs: they need Node and the Sensor.
+    doCheck = false;
+    # nixpkgs turns off the `strip` of the Cargo profile and then strips debug info only,
+    # which leaves the symbol table: 584,304 of 3,646,416 B.
+    stripAllList = [ "bin" ];
+  };
 in
 {
   stalker = buildNpmPackage {
     pname = "stalker";
-    version = "0.3.0";
+    inherit version;
     # Only the npm workspace: the Rust Sensor, eBPF deploy files, docs and examples are not inputs.
     src = lib.fileset.toSource {
       inherit root;
@@ -35,9 +66,11 @@ in
       mv package-lock.json.new package-lock.json
     '';
     dontNpmBuild = true;
-    # The CLI runs through the wrapper below; a patched shebang would pull the full Node (with npm) into the closure.
+    # A patched shebang would make Node (with npm) a runtime dependency of the output.
     dontPatchShebangs = true;
-    nativeBuildInputs = [ makeBinaryWrapper ];
+    # The cram artifact carries every store path the output refers to. With a bundled Node
+    # that was 29 of them and 52.6 MB of the download, so a new one fails the build here.
+    allowedReferences = [ "out" ];
     # `npm ci` at the workspace root installs every workspace, so node_modules holds a link
     # to packages/node. The package is copied in by hand with only the production dependencies.
     installPhase = ''
@@ -49,14 +82,10 @@ in
       rm node_modules/@slopkit/stalker
       rmdir --ignore-fail-on-non-empty node_modules/@slopkit
       rm -rf node_modules/.bin
-      # The build patched the shebangs of the dependencies' scripts to the full Node; undo it so the closure keeps only the slim one.
+      # The build patched the shebangs of the dependencies' scripts to the Node it ran on; undo it.
       grep -rlI '^#!${nodejs_26}/bin/node' node_modules | xargs -r sed -i '1s|^#!.*|#!/usr/bin/env node|'
       cp -r node_modules "$dest/"
-      # No PATH prefix: `stalker run` finds the product's node and bun on the user's PATH, and
-      # drops the bundled Node's directory from it (cram adds every closure `bin` to PATH).
-      makeBinaryWrapper ${nodejs-slim_26}/bin/node $out/bin/stalker \
-        --add-flags "$dest/bin/stalker.cjs" \
-        --set STALKER_OWN_NODE_DIR ${nodejs-slim_26}/bin
+      cp ${cli}/bin/stalker $out/bin/stalker
       runHook postInstall
     '';
     meta = {

@@ -1,6 +1,6 @@
 # ADR: The `stalker` CLI is a Node script in `@slopkit/stalker`, shipped through cram
 
-**Status:** Accepted  
+**Status:** Accepted; the packaging (a bundled Node, the wrapper, `STALKER_OWN_NODE_DIR`) is superseded by [the Rust CLI decision of 2026-12-30](./2026-12-30-rust-cli-in-the-binary-adr.md)  
 **Date:** 2026-12-05  
 **Deciders:** SlopKit maintainers  
 
