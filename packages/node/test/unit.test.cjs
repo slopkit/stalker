@@ -40,6 +40,18 @@ test('config: standard OTEL variables are honoured when STALKER_ENDPOINT is unse
   assert.equal(cfg.serviceName, 'shop');
 });
 
+test('config: a value that is not percent-encoded is used as it is written', () => {
+  const cfg = loadConfig(
+    {
+      OTEL_EXPORTER_OTLP_HEADERS: 'authorization=Basic%,x-team=a%20b',
+      OTEL_RESOURCE_ATTRIBUTES: 'service.name=100%',
+    },
+    '/a.js',
+  );
+  assert.deepEqual(cfg.headers, { authorization: 'Basic%', 'x-team': 'a b' });
+  assert.equal(cfg.serviceName, '100%');
+});
+
 test('baggage key matcher: exact names, prefixes and *', () => {
   const m = keyMatcher(['hunt.*', 'tenant']);
   assert.ok(m('hunt.step') && m('tenant'));
