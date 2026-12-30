@@ -10,10 +10,9 @@ const { version } = require('../package.json');
 const CLI = path.join(ROOT, 'packages/node/bin/stalker.cjs');
 const REGISTER_MJS = path.join(ROOT, 'packages/node/register.mjs');
 
-function stalker(args, { env = {}, input } = {}) {
+function stalker(args, { env = {} } = {}) {
   return spawnSync(process.execPath, [CLI, ...args], {
     encoding: 'utf8',
-    input,
     env: { ...process.env, ...env },
   });
 }

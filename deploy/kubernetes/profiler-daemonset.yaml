@@ -12,10 +12,6 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: stalker-profiler
-  updateStrategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 1
   template:
     metadata:
       labels:
