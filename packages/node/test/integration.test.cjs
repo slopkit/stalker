@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startReceiver, startProxy, startServer, get, attr, hasBun } = require('./helpers.cjs');
+const { spawnSync } = require('node:child_process');
+const { ROOT, REGISTER_MJS, startReceiver, startProxy, startServer, get, attr, hasBun } = require('./helpers.cjs');
 
 const TRACE_ID = '0af7651916cd43dd8448eb211c80319c';
 const PARENT_SPAN = 'b7ad6b7169203331';
@@ -64,6 +65,26 @@ for (const kind of KINDS) {
     } finally {
       await receiver.stop();
     }
+  });
+}
+
+// A named import of a built-in is only instrumented through the loader hooks, unlike the default
+// import in the ESM example. Without `registerHooks`, Node looks like 22.12 and takes the fallback.
+const NO_SYNC_HOOKS = 'data:text/javascript,import module from "node:module"; delete module.registerHooks;';
+for (const [name, preload] of [
+  ['the loader hooks this Node supports', []],
+  ['the module.register() fallback', ['--import', NO_SYNC_HOOKS]],
+]) {
+  test(`node-esm: named imports are instrumented with ${name}`, () => {
+    const app = `
+      import { get } from 'node:http';
+      import { isWrapped } from '@opentelemetry/instrumentation';
+      console.log('wrapped', isWrapped(get));
+      setImmediate(() => process.exit()); // after a warning had its turn to print`;
+    const args = [...preload, '--import', REGISTER_MJS, '--input-type=module', '--eval', app];
+    const { stdout, stderr } = spawnSync('node', args, { cwd: ROOT, encoding: 'utf8' });
+    assert.match(stdout, /wrapped true/, stderr);
+    if (preload.length === 0) assert.doesNotMatch(stderr, /DeprecationWarning/);
   });
 }
 

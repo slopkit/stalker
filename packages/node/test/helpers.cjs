@@ -151,4 +151,4 @@ async function startProxy() {
   return { url: `http://127.0.0.1:${server.address().port}`, seen, stop: () => new Promise((r) => server.close(r)) };
 }
 
-module.exports = { ROOT, startReceiver, startProxy, startServer, get, attr, hasBun, freePort };
+module.exports = { ROOT, REGISTER_MJS, startReceiver, startProxy, startServer, get, attr, hasBun, freePort };
