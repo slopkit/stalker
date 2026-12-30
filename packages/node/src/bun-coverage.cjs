@@ -70,11 +70,9 @@ function insertCounters(src, fns) {
 class BunCounters {
   /**
    * @param {{coverageDeps: boolean}} cfg
-   * @param {(file: string) => void} onFallback called for a product file that is left whole
    */
-  constructor(cfg, onFallback) {
+  constructor(cfg) {
     this._cfg = cfg;
-    this._onFallback = onFallback;
     this._fns = []; // id -> {file, name, line, column}
     this._counts = new Uint32Array(1024);
     this._files = new Set(); // instrumented files
@@ -184,7 +182,7 @@ function loaderFor(file) {
  */
 function installBunCounters(cfg, onFallback) {
   if (typeof Bun === 'undefined' || typeof Bun.plugin !== 'function' || typeof Bun.Transpiler !== 'function') return null;
-  const counters = new BunCounters(cfg, onFallback);
+  const counters = new BunCounters(cfg);
   const filter = cfg.coverageDeps ? /\.[cm]?[jt]sx?$/ : /^(?!.*[\\/]node_modules[\\/]).*\.[cm]?[jt]sx?$/;
   Bun.plugin({
     name: '@slopkit/stalker/coverage',

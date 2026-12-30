@@ -392,10 +392,6 @@ class Finder {
     return this.tokens !== null && this.match !== null;
   }
 
-  tok(i) {
-    return this.tokens[i];
-  }
-
   isP(i, v) {
     const t = this.tokens[i];
     return !!t && t.t === 'p' && t.v === v;
