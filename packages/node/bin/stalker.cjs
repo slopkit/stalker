@@ -8,6 +8,7 @@
 // test/cli-parity.test.cjs runs both and compares them: change the two together.
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 const { version } = require('../package.json');
 const { commandPath, createCliTelemetry } = require('../src/vendor/slopkit-analytics-cli.cjs');
 
@@ -48,7 +49,9 @@ duration, version, OS and architecture, never arguments. Turn it off with
  * after any options the user already set.
  *
  * Node loads `register.mjs` with `--import`: it registers the ES module hook and then starts the
- * Sensor, so it covers CommonJS and ES module products with one flag. Bun gets `--preload=<path>`
+ * Sensor, so it covers CommonJS and ES module products with one flag. Node splits NODE_OPTIONS on
+ * spaces and reads the value as a URL, so it gets a file URL: with the plain path, no product starts
+ * when the path has a space, `#`, `?` or `%` in it. Bun takes only a path, and gets `--preload=<path>`
  * with an equals sign, because `bun run` rejects the two-argument form when it comes from
  * BUN_OPTIONS.
  */
@@ -56,7 +59,7 @@ function sensorEnv(env) {
   const join = (existing, flag) => (existing ? `${existing} ${flag}` : flag);
   return {
     ...env,
-    NODE_OPTIONS: join(env.NODE_OPTIONS, `--import=${REGISTER_MJS}`),
+    NODE_OPTIONS: join(env.NODE_OPTIONS, `--import=${pathToFileURL(REGISTER_MJS).href}`),
     BUN_OPTIONS: join(env.BUN_OPTIONS, `--preload=${REGISTER_MJS}`),
   };
 }

@@ -94,8 +94,10 @@ fn join(existing: Option<OsString>, flag: OsString) -> OsString {
 ///
 /// The child gets the environment as it is, plus the Sensor preload in NODE_OPTIONS and
 /// BUN_OPTIONS. Node loads `register.mjs` with `--import`: it registers the ES module hook and
-/// then starts the Sensor, so it covers CommonJS and ES module products with one flag. Bun gets
-/// `--preload=<path>` with an equals sign, because `bun run` rejects the two-argument form when
+/// then starts the Sensor, so it covers CommonJS and ES module products with one flag. Node splits
+/// NODE_OPTIONS on spaces and reads the value as a URL, so it gets a file URL: with the plain path,
+/// no product starts when the path has a space, `#`, `?` or `%` in it. Bun takes only a path, and
+/// gets `--preload=<path>` with an equals sign, because `bun run` rejects the two-argument form when
 /// it comes from BUN_OPTIONS. Arguments and variables are passed on as bytes, not as text.
 fn run(argv: &[OsString]) -> i32 {
     let command = if argv.first().is_some_and(|arg| arg == "--") {
@@ -114,20 +116,24 @@ fn run(argv: &[OsString]) -> i32 {
             return 1;
         }
     };
-    let flag = |name: &str| {
-        let mut flag = OsString::from(name);
-        flag.push(register.as_os_str());
-        flag
+    let Ok(register_url) = url::Url::from_file_path(&register) else {
+        err("stalker run: cannot find the Sensor: its path is not absolute\n");
+        return 1;
     };
+    let mut preload = OsString::from("--preload=");
+    preload.push(register.as_os_str());
     let mut child = match Command::new(program)
         .args(rest)
         .env(
             "NODE_OPTIONS",
-            join(std::env::var_os("NODE_OPTIONS"), flag("--import=")),
+            join(
+                std::env::var_os("NODE_OPTIONS"),
+                format!("--import={register_url}").into(),
+            ),
         )
         .env(
             "BUN_OPTIONS",
-            join(std::env::var_os("BUN_OPTIONS"), flag("--preload=")),
+            join(std::env::var_os("BUN_OPTIONS"), preload),
         )
         .spawn()
     {

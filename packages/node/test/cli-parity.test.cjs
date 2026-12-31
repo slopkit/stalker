@@ -176,11 +176,11 @@ test('a command that cannot start exits 127 (not found) or 126, with the same me
 
 test('run adds the preload after the options already set, and to nothing else', both, () => {
   const show = sh('echo "$NODE_OPTIONS|$BUN_OPTIONS"');
-  assert.equal(same(show).stdout, '--import=<register.mjs>|--preload=<register.mjs>\n');
-  assert.equal(same(show, { env: { NODE_OPTIONS: '', BUN_OPTIONS: '' } }).stdout, '--import=<register.mjs>|--preload=<register.mjs>\n');
+  assert.equal(same(show).stdout, '--import=file://<register.mjs>|--preload=<register.mjs>\n');
+  assert.equal(same(show, { env: { NODE_OPTIONS: '', BUN_OPTIONS: '' } }).stdout, '--import=file://<register.mjs>|--preload=<register.mjs>\n');
   assert.equal(
     same(show, { env: { NODE_OPTIONS: '--max-old-space-size=256 --no-warnings', BUN_OPTIONS: '--smol' } }).stdout,
-    '--max-old-space-size=256 --no-warnings --import=<register.mjs>|--smol --preload=<register.mjs>\n',
+    '--max-old-space-size=256 --no-warnings --import=file://<register.mjs>|--smol --preload=<register.mjs>\n',
   );
   // The whole environment, as `env` itself receives it: the two variables and nothing more.
   // A value of several lines cannot be told apart in `env`'s output, so the case leaves those out.
@@ -196,8 +196,27 @@ test('run adds the preload after the options already set, and to nothing else', 
   // Sorted: the order of the variables is not part of it (Rust hands them on sorted by name).
   const [lines, rust] = CLIS.map((cli) => run(cli, ['run', '--', 'env'], { env: extra }).stdout.split('\n').filter(Boolean).sort());
   assert.deepEqual(rust, lines);
-  const expected = { ...caseEnv(extra), NODE_OPTIONS: '--import=<register.mjs>', BUN_OPTIONS: '--preload=<register.mjs>' };
+  const expected = { ...caseEnv(extra), NODE_OPTIONS: '--import=file://<register.mjs>', BUN_OPTIONS: '--preload=<register.mjs>' };
   assert.deepEqual(lines, Object.entries(expected).map(([name, value]) => `${name}=${value}`).sort());
+});
+
+test('run starts a Node product from a path with a space, #, ? and % in it', both, () => {
+  const prefix = path.join(tmp('odd'), 'a b#c?d%20e');
+  const node = path.join(prefix, 'node');
+  const rust = path.join(prefix, SENSOR);
+  for (const dir of ['bin', 'src/vendor']) fs.mkdirSync(path.join(node, dir), { recursive: true });
+  for (const file of ['bin/stalker.cjs', 'src/vendor/slopkit-analytics-cli.cjs', 'package.json']) {
+    fs.copyFileSync(path.join(ROOT, 'packages/node', file), path.join(node, file));
+  }
+  fs.mkdirSync(rust, { recursive: true });
+  fs.mkdirSync(path.join(prefix, 'bin'));
+  fs.copyFileSync(RUST.argv[0], path.join(prefix, 'bin/stalker'));
+  // Stands in for the Sensor, whose own packages are not next to it here.
+  for (const dir of [node, rust]) fs.writeFileSync(path.join(dir, 'register.mjs'), "console.log('preloaded');\n");
+  for (const argv of [[process.execPath, path.join(node, 'bin/stalker.cjs')], [path.join(prefix, 'bin/stalker')]]) {
+    const r = spawnSync(argv[0], [...argv.slice(1), 'run', '--', process.execPath, '-e', 'process.exit(6)'], { encoding: 'utf8', env: caseEnv() });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [6, 'preloaded\n', '']);
+  }
 });
 
 test('run passes arguments, standard input, output and the working directory through', both, () => {

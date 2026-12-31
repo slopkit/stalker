@@ -53,7 +53,7 @@ $ stalker --version
 $ stalker --help
 ```
 
-`stalker run` adds the Sensor's preload to `NODE_OPTIONS` (`--import=<register.mjs>`) and `BUN_OPTIONS` (`--preload=<register.mjs>`), after any options you already set, and runs the command with every other variable unchanged, so the `STALKER_*` settings below work as they do without the CLI. The command runs on your own `node` or `bun`. `stalker` forwards SIGINT, SIGTERM and SIGHUP, and exits with the command's exit code (128 plus the signal number if a signal ended it, 127 if the command does not exist).
+`stalker run` adds the Sensor's preload to `NODE_OPTIONS` (`--import=<file URL of register.mjs>`) and `BUN_OPTIONS` (`--preload=<register.mjs>`), after any options you already set, and runs the command with every other variable unchanged, so the `STALKER_*` settings below work as they do without the CLI. The command runs on your own `node` or `bun`. `stalker` forwards SIGINT, SIGTERM and SIGHUP, and exits with the command's exit code (128 plus the signal number if a signal ended it, 127 if the command does not exist).
 
 The preload reaches every Node or Bun process the command starts, so `stalker run -- npm start` attaches the Sensor to `npm` as well as to the server.
 
