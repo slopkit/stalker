@@ -6,6 +6,7 @@
 // This script is the npm `bin`. The packaged binary (the Nix package and the cram artifact) runs
 // packages/cli instead, a Rust program that does the same, case for case, without carrying a Node.
 // test/cli-parity.test.cjs runs both and compares them: change the two together.
+const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
@@ -44,6 +45,51 @@ duration, version, OS and architecture, never arguments. Turn it off with
 \`stalker analytics off\`, DO_NOT_TRACK=1 or SLOPKIT_ANALYTICS=off.
 `;
 
+/** What Bun cannot take from BUN_OPTIONS: it splits the variable at whitespace, whatever the quoting. */
+const BUN_CANNOT_READ = /[ \t\n\f\r]/;
+
+/**
+ * The Sensor behind a link at a path Bun can read: `<tmp>/stalker-<uid>/<the Sensor's path,
+ * percent-encoded>`. The name says where the link goes, so one that is already there is right, and
+ * two installs never share one. The link stays, for processes the command starts later.
+ */
+function linkForBun() {
+  const { TMPDIR } = process.env;
+  const tmp = TMPDIR && path.isAbsolute(TMPDIR) && !BUN_CANNOT_READ.test(TMPDIR) ? TMPDIR : '/tmp';
+  const uid = process.geteuid();
+  const root = path.join(tmp, `stalker-${uid}`);
+  const unlessThere = (make) => {
+    try {
+      make();
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+  };
+  unlessThere(() => fs.mkdirSync(root, { mode: 0o755 }));
+  // Anybody may write to the temporary directory: a link in a directory of somebody else's would
+  // let them choose the code that Bun loads.
+  const found = fs.lstatSync(root);
+  if (!found.isDirectory() || found.uid !== uid || found.mode & 0o022) {
+    throw new Error(`${root} is not a directory only you can write to`);
+  }
+  const encoded = path.join(root, pathToFileURL(REGISTER_MJS).pathname);
+  const link = path.dirname(encoded);
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  unlessThere(() => fs.symlinkSync(path.dirname(REGISTER_MJS), link));
+  return encoded;
+}
+
+/** The path of the Sensor for Bun. Windows has no user id to check, and keeps the real path. */
+function bunRegister() {
+  if (!BUN_CANNOT_READ.test(REGISTER_MJS) || !process.geteuid) return REGISTER_MJS;
+  try {
+    return linkForBun();
+  } catch (err) {
+    process.stderr.write(`stalker run: Bun cannot load the Sensor from ${REGISTER_MJS}: ${err.message}\n`);
+    return REGISTER_MJS;
+  }
+}
+
 /**
  * The environment for the child: `env` plus the Sensor preload in NODE_OPTIONS and BUN_OPTIONS,
  * after any options the user already set.
@@ -51,16 +97,16 @@ duration, version, OS and architecture, never arguments. Turn it off with
  * Node loads `register.mjs` with `--import`: it registers the ES module hook and then starts the
  * Sensor, so it covers CommonJS and ES module products with one flag. Node splits NODE_OPTIONS on
  * spaces and reads the value as a URL, so it gets a file URL: with the plain path, no product starts
- * when the path has a space, `#`, `?` or `%` in it. Bun takes only a path, and gets `--preload=<path>`
- * with an equals sign, because `bun run` rejects the two-argument form when it comes from
- * BUN_OPTIONS.
+ * when the path has a space, `#`, `?` or `%` in it. Bun takes only a path, so it gets a link to the
+ * Sensor where it could not read the real one. It gets `--preload=<path>` with an equals sign,
+ * because `bun run` rejects the two-argument form when it comes from BUN_OPTIONS.
  */
 function sensorEnv(env) {
   const join = (existing, flag) => (existing ? `${existing} ${flag}` : flag);
   return {
     ...env,
     NODE_OPTIONS: join(env.NODE_OPTIONS, `--import=${pathToFileURL(REGISTER_MJS).href}`),
-    BUN_OPTIONS: join(env.BUN_OPTIONS, `--preload=${REGISTER_MJS}`),
+    BUN_OPTIONS: join(env.BUN_OPTIONS, `--preload=${bunRegister()}`),
   };
 }
 

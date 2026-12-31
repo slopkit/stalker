@@ -10,8 +10,9 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
+use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt};
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -78,6 +79,49 @@ fn register_mjs() -> std::io::Result<PathBuf> {
     Ok(prefix.join("lib/node_modules/@slopkit/stalker/register.mjs"))
 }
 
+/// True for a path Bun cannot take from BUN_OPTIONS: it splits the variable at whitespace, whatever
+/// the quoting.
+fn bun_cannot_read(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.iter().any(u8::is_ascii_whitespace)
+}
+
+/// The Sensor behind a link at a path Bun can read: `<tmp>/stalker-<uid>/<the Sensor's path,
+/// percent-encoded>`. The name says where the link goes, so one that is already there is right, and
+/// two installs never share one. The link stays, for processes the command starts later.
+fn link_for_bun(register: &Path, register_url: &url::Url) -> std::io::Result<PathBuf> {
+    let tmp = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute() && !bun_cannot_read(dir))
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    // SAFETY: geteuid cannot fail and touches no memory.
+    let uid = unsafe { libc::geteuid() };
+    let root = tmp.join(format!("stalker-{uid}"));
+    let existing = |result: std::io::Result<()>| match result {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        other => other,
+    };
+    existing(std::fs::DirBuilder::new().mode(0o755).create(&root))?;
+    // Anybody may write to the temporary directory: a link in a directory of somebody else's would
+    // let them choose the code that Bun loads.
+    let found = std::fs::symlink_metadata(&root)?;
+    if !found.is_dir() || found.uid() != uid || found.mode() & 0o022 != 0 {
+        return Err(std::io::Error::other(format!(
+            "{} is not a directory only you can write to",
+            root.display()
+        )));
+    }
+    let encoded = root.join(register_url.path().trim_start_matches('/'));
+    let (Some(link), Some(sensor)) = (encoded.parent(), register.parent()) else {
+        return Err(std::io::Error::other("the Sensor has no directory"));
+    };
+    if let Some(parent) = link.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    existing(symlink(sensor, link))?;
+    Ok(encoded)
+}
+
 /// `flag` after any options the user already set.
 fn join(existing: Option<OsString>, flag: OsString) -> OsString {
     match existing {
@@ -96,9 +140,10 @@ fn join(existing: Option<OsString>, flag: OsString) -> OsString {
 /// BUN_OPTIONS. Node loads `register.mjs` with `--import`: it registers the ES module hook and
 /// then starts the Sensor, so it covers CommonJS and ES module products with one flag. Node splits
 /// NODE_OPTIONS on spaces and reads the value as a URL, so it gets a file URL: with the plain path,
-/// no product starts when the path has a space, `#`, `?` or `%` in it. Bun takes only a path, and
-/// gets `--preload=<path>` with an equals sign, because `bun run` rejects the two-argument form when
-/// it comes from BUN_OPTIONS. Arguments and variables are passed on as bytes, not as text.
+/// no product starts when the path has a space, `#`, `?` or `%` in it. Bun takes only a path, so it
+/// gets a link to the Sensor where it could not read the real one. It gets `--preload=<path>` with
+/// an equals sign, because `bun run` rejects the two-argument form when it comes from BUN_OPTIONS.
+/// Arguments and variables are passed on as bytes, not as text.
 fn run(argv: &[OsString]) -> i32 {
     let command = if argv.first().is_some_and(|arg| arg == "--") {
         &argv[1..]
@@ -120,8 +165,19 @@ fn run(argv: &[OsString]) -> i32 {
         err("stalker run: cannot find the Sensor: its path is not absolute\n");
         return 1;
     };
+    let bun_register = if bun_cannot_read(&register) {
+        link_for_bun(&register, &register_url).unwrap_or_else(|error| {
+            err(&format!(
+                "stalker run: Bun cannot load the Sensor from {}: {error}\n",
+                register.display()
+            ));
+            register.clone()
+        })
+    } else {
+        register
+    };
     let mut preload = OsString::from("--preload=");
-    preload.push(register.as_os_str());
+    preload.push(bun_register);
     let mut child = match Command::new(program)
         .args(rest)
         .env(

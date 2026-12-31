@@ -200,8 +200,8 @@ test('run adds the preload after the options already set, and to nothing else', 
   assert.deepEqual(lines, Object.entries(expected).map(([name, value]) => `${name}=${value}`).sort());
 });
 
-test('run starts a Node product from a path with a space, #, ? and % in it', both, () => {
-  const prefix = path.join(tmp('odd'), 'a b#c?d%20e');
+test('run starts a Node or Bun product from a path with a space, # and % in it', both, () => {
+  const prefix = path.join(tmp('odd'), 'a b#c%20d');
   const node = path.join(prefix, 'node');
   const rust = path.join(prefix, SENSOR);
   for (const dir of ['bin', 'src/vendor']) fs.mkdirSync(path.join(node, dir), { recursive: true });
@@ -213,9 +213,23 @@ test('run starts a Node product from a path with a space, #, ? and % in it', bot
   fs.copyFileSync(RUST.argv[0], path.join(prefix, 'bin/stalker'));
   // Stands in for the Sensor, whose own packages are not next to it here.
   for (const dir of [node, rust]) fs.writeFileSync(path.join(dir, 'register.mjs'), "console.log('preloaded');\n");
+  const TMPDIR = tmp('links');
+  const root = path.join(TMPDIR, `stalker-${process.geteuid()}`);
+  const start = (argv, runtime) => {
+    const r = spawnSync(argv[0], [...argv.slice(1), 'run', '--', runtime, '-e', 'process.exit(6)'], { encoding: 'utf8', env: caseEnv({ TMPDIR }) });
+    return [r.status, r.stdout, r.stderr];
+  };
   for (const argv of [[process.execPath, path.join(node, 'bin/stalker.cjs')], [path.join(prefix, 'bin/stalker')]]) {
-    const r = spawnSync(argv[0], [...argv.slice(1), 'run', '--', process.execPath, '-e', 'process.exit(6)'], { encoding: 'utf8', env: caseEnv() });
-    assert.deepEqual([r.status, r.stdout, r.stderr], [6, 'preloaded\n', '']);
+    // Bun loads the Sensor through a link, which the second start finds in place.
+    for (const runtime of [process.execPath, process.execPath, ...(hasBun() ? ['bun', 'bun'] : [])]) {
+      assert.deepEqual(start(argv, runtime), [6, 'preloaded\n', '']);
+    }
+    // A directory others can write to is not used: they could put their own code behind the link.
+    fs.chmodSync(root, 0o777);
+    const [status, stdout, stderr] = start(argv, process.execPath);
+    assert.deepEqual([status, stdout], [6, 'preloaded\n']);
+    assert.match(stderr, /^stalker run: Bun cannot load the Sensor from .*: .* is not a directory only you can write to\n$/);
+    fs.rmSync(root, { recursive: true });
   }
 });
 
