@@ -1,0 +1,39 @@
+[package]
+name = "stalker-cli"
+version = "0.3.0"
+edition = "2021"
+description = "The stalker CLI of the packaged binary: run a Node or Bun service with the Stalker Sensor attached"
+license = "EUPL-1.2"
+publish = false
+
+[[bin]]
+name = "stalker"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+# Command telemetry, the Rust twin of src/vendor/slopkit-analytics-cli.cjs in packages/node.
+# It brings the only HTTP and TLS code in the binary: reqwest 0.13 with rustls on ring.
+slopkit-analytics = { git = "https://gitlab.techtailors.net/slopkit/analytics-rs.git", tag = "v0.3.1", features = ["cli"] }
+# The Sensor's path as a file URL for NODE_OPTIONS. Already in the tree through reqwest.
+url = "2"
+
+[workspace]
+
+# Full debug info is most of target/. Panics keep file and line for our own code.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# The executable every download carries. Stripped sizes for x86_64-unknown-linux-musl with
+# rustc 1.99.1: cargo's defaults 3,848,232 B, this profile 3,072,864 B. opt-level stays 3.
+# Panics unwind: telemetry sends on a thread of its own and in tokio tasks, where a panic is
+# caught, so a fault in sending cannot change the command's exit code. `panic = "abort"` would
+# save 258,048 B more and turn such a fault into exit 134.
+# The Nix build ignores `strip` and strips the executable itself (nix/package.nix).
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

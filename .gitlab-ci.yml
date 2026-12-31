@@ -79,6 +79,8 @@ test:
     - "\"$out/bin/stalker\" --version"
     # The packaged CLI runs the runner's own node with the preload on it.
     - nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_26 -c "$out/bin/stalker" run -- node -e 'process.env.NODE_OPTIONS.includes("register.mjs") || process.exit(1)'
+    # The packaged CLI (packages/cli, Rust) and the npm one (bin/stalker.cjs) do the same, case for case.
+    - nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#nodejs_26 -c env STALKER_RUST_CLI="$out/bin/stalker" node --test packages/node/test/cli-parity.test.cjs
 
 # Run Protector's check on the Nix runner, as slopkit/cram does: the Execution
 # Shell is substituted from cache.slopkit.dev, which other runners cannot use.

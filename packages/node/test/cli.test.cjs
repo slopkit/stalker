@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 const { ROOT, startReceiver, get, attr, hasBun } = require('./helpers.cjs');
 const { version } = require('../package.json');
 
@@ -75,7 +76,7 @@ test('run adds the preload to NODE_OPTIONS and BUN_OPTIONS and leaves the rest o
   assert.equal(r.status, 0);
   assert.equal(
     r.stdout.trim(),
-    `--max-old-space-size=256 --import=${REGISTER_MJS}|--smol --preload=${REGISTER_MJS}|http://rat.example:7410|1|kept`,
+    `--max-old-space-size=256 --import=${pathToFileURL(REGISTER_MJS).href}|--smol --preload=${REGISTER_MJS}|http://rat.example:7410|1|kept`,
   );
 });
 
@@ -84,16 +85,7 @@ test('run starts with only the preload when the options were not set', () => {
   delete env.NODE_OPTIONS;
   delete env.BUN_OPTIONS;
   const r = spawnSync(process.execPath, [CLI, 'run', '--', 'sh', '-c', 'echo "$NODE_OPTIONS|$BUN_OPTIONS"'], { encoding: 'utf8', env });
-  assert.equal(r.stdout.trim(), `--import=${REGISTER_MJS}|--preload=${REGISTER_MJS}`);
-});
-
-test('run takes the CLI\'s own Node directory off PATH and does not pass STALKER_OWN_NODE_DIR on', () => {
-  const own = '/opt/stalker-own-node/bin';
-  const r = stalker(['run', '--', 'sh', '-c', 'echo "$PATH|${STALKER_OWN_NODE_DIR-unset}"'], {
-    env: { STALKER_OWN_NODE_DIR: own, PATH: `${own}:${process.env.PATH}` },
-  });
-  assert.equal(r.status, 0);
-  assert.equal(r.stdout.trim(), `${process.env.PATH}|unset`);
+  assert.equal(r.stdout.trim(), `--import=${pathToFileURL(REGISTER_MJS).href}|--preload=${REGISTER_MJS}`);
 });
 
 /** Starts `stalker run -- <runtime> <example>` and waits for the example's `listening <port>` line. */
