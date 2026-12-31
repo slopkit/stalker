@@ -16,11 +16,16 @@
   pkgsStatic,
 }:
 let
+  rust = import ./rust.nix pkgsStatic.buildPackages;
+  rustPlatform = pkgsStatic.makeRustPlatform {
+    cargo = rust;
+    rustc = rust;
+  };
   root = ../.;
   version = "0.3.0";
   # The CLI as a static musl executable. It starts with no loader and no library from the
   # store, which is what lets cram run it in place (`relocatable` in cram.toml).
-  cli = pkgsStatic.rustPlatform.buildRustPackage {
+  cli = rustPlatform.buildRustPackage {
     pname = "stalker-cli";
     inherit version;
     src = lib.fileset.toSource {
