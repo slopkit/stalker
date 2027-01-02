@@ -22,7 +22,7 @@ let
     rustc = rust;
   };
   root = ../.;
-  version = "0.3.0";
+  version = "0.4.0";
   # The CLI as a static musl executable. It starts with no loader and no library from the
   # store, which is what lets cram run it in place (`relocatable` in cram.toml).
   cli = rustPlatform.buildRustPackage {
