@@ -32,6 +32,10 @@ Under Bun, Function Coverage was per file only (see [the Function Coverage ADR](
 - The finder is not a full parser. A source it misreads either fails the transpile check and falls back to whole-file, or, in the worst case, a function is missing or misnamed. The finder test and the transpile check bound this; a JavaScript form it mishandles is a bug to fix there.
 - Files that load before the preload has run cannot be instrumented. See the 2026-12-22 note.
 
+## Note, 2027-01-02
+
+- **Records say where a function ends** (`endLine`, `endColumn`), on Node and on Bun, so a changed line inside a body can be matched to its function. A block body ends at its brace. An arrow function without a block ends where its expression ends, which the finder works out from commas, brackets and line ends. Compared with TypeScript's parser on 37,057 files, 256,898 of 256,901 such functions ended at the same character.
+
 ## Note, 2026-12-22
 
 - **The finder reads JSX.** An element becomes the same token run as a template literal, so the walk sees only the `{}` expressions in it. Whether a `<` starts an element or a type is found by trying: an element that does not end is taken back. Compared with TypeScript's parser on 3,544 `.tsx` and `.jsx` files (51,543 functions), 3,539 files had the same function starts and 7 functions were missing. `.tsx` and `.jsx` files are no longer reported whole.

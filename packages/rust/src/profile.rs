@@ -1,6 +1,6 @@
 //! The LLVM profile runtime linked in by `-C instrument-coverage`.
 //!
-//! Counters are process-global and not atomic: only one request can be measured at a time.
+//! Counters are process-global and not atomic: what runs at the same time cannot be told apart.
 
 #[cfg(stalker_instrumented)]
 mod rt {
@@ -11,6 +11,7 @@ mod rt {
         fn __llvm_profile_get_size_for_buffer() -> u64;
         fn __llvm_profile_write_buffer(buffer: *mut c_char) -> c_int;
         fn __llvm_profile_set_filename(name: *const c_char);
+        fn atexit(run: extern "C" fn()) -> c_int;
     }
 
     pub const INSTRUMENTED: bool = true;
@@ -38,6 +39,14 @@ mod rt {
         // SAFETY: the runtime copies the string.
         unsafe { __llvm_profile_set_filename(path.as_ptr()) }
     }
+
+    /// Calls `run` when `main` returns or the process calls `exit`.
+    pub fn at_exit(run: extern "C" fn()) {
+        // SAFETY: `run` is a plain function that lives as long as the process.
+        if unsafe { atexit(run) } != 0 {
+            eprintln!("stalker-rust: cannot deliver Function Coverage at exit; call Coverage::flush() before");
+        }
+    }
 }
 
 #[cfg(not(stalker_instrumented))]
@@ -48,6 +57,7 @@ mod rt {
         None
     }
     pub fn redirect_exit_dump(_: &std::ffi::CStr) {}
+    pub fn at_exit(_: extern "C" fn()) {}
 }
 
 pub use rt::*;

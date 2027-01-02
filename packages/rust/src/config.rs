@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// Settings, all of which have an environment variable (the same names the Node Sensor uses).
 #[derive(Clone, Debug)]
@@ -17,7 +18,12 @@ pub struct Config {
     pub serialize: bool,
     /// `STALKER_COVERAGE_ASYNC=1`: answer the request before the records are sent.
     /// Default is to send first, so rat has the records when the response arrives.
-    pub background: bool,
+    pub send_after_response: bool,
+    /// `STALKER_COVERAGE_BACKGROUND=1`: Background Work counts too. What ran belongs to the Request
+    /// Key that was current, no request waits, and `serialize` and `send_after_response` have no effect.
+    pub background_work: bool,
+    /// `STALKER_COVERAGE_IDLE_MS`: with `background_work`, deliver after this long without a keyed request.
+    pub idle: Duration,
     /// `STALKER_COVERAGE_DEPS=1` keeps functions from dependencies and the standard library.
     pub include_deps: bool,
     /// `LLVM_PROFDATA` / `LLVM_COV`, else the `PATH`.
@@ -56,7 +62,13 @@ impl Config {
             service,
             keys,
             serialize: flag("STALKER_COVERAGE_SERIALIZE", true),
-            background: flag("STALKER_COVERAGE_ASYNC", false),
+            send_after_response: flag("STALKER_COVERAGE_ASYNC", false),
+            background_work: flag("STALKER_COVERAGE_BACKGROUND", false),
+            idle: std::env::var("STALKER_COVERAGE_IDLE_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .filter(|ms| *ms > 0)
+                .map_or(Duration::from_secs(1), Duration::from_millis),
             include_deps: flag("STALKER_COVERAGE_DEPS", false),
             llvm_profdata: std::env::var_os("LLVM_PROFDATA").map(PathBuf::from).unwrap_or_else(|| "llvm-profdata".into()),
             llvm_cov: std::env::var_os("LLVM_COV").map(PathBuf::from).unwrap_or_else(|| "llvm-cov".into()),

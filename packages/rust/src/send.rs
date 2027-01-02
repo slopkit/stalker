@@ -10,6 +10,8 @@ use std::time::Duration;
 /// rat refuses bodies over 32 KiB on `/v1/coverage`.
 const MAX_BODY: usize = 30_000;
 const MAX_FUNCTIONS_PER_RECORD: usize = 120;
+/// What the functions of one record may take of a body. Names of generic functions are long.
+const MAX_FUNCTIONS_SIZE: usize = 25_000;
 
 pub struct Delivery<'a> {
     pub service: &'a str,
@@ -22,6 +24,18 @@ pub struct Delivery<'a> {
     pub message_prefix: &'a str,
 }
 
+/// A function as rat reads it, and its size.
+fn function(f: &FunctionRecord) -> (serde_json::Value, usize) {
+    let json = serde_json::json!({
+        "name": f.name.chars().take(400).collect::<String>(),
+        "line": f.line, "column": f.column,
+        "endLine": f.end_line, "endColumn": f.end_column,
+        "count": f.count,
+    });
+    let size = json.to_string().len();
+    (json, size)
+}
+
 /// Builds rat `/v1/coverage` bodies: one record per file, each under the body limit.
 pub fn bodies(d: &Delivery, functions: &[FunctionRecord]) -> Vec<String> {
     let mut records: Vec<(String, usize)> = Vec::new(); // (json, bytes)
@@ -32,18 +46,13 @@ pub fn bodies(d: &Delivery, functions: &[FunctionRecord]) -> Vec<String> {
         while j < functions.len() && functions[j].file == *file {
             j += 1;
         }
-        for chunk in functions[i..j].chunks(MAX_FUNCTIONS_PER_RECORD) {
-            let fns: Vec<_> = chunk
-                .iter()
-                .map(|f| {
-                    serde_json::json!({
-                        "name": f.name.chars().take(400).collect::<String>(),
-                        "line": f.line, "column": f.column,
-                        "endLine": f.end_line, "endColumn": f.end_column,
-                        "count": f.count,
-                    })
-                })
-                .collect();
+        let mut rest = functions[i..j].iter().map(function).peekable();
+        while rest.peek().is_some() {
+            let (mut fns, mut size) = (Vec::new(), 0);
+            while let Some((f, n)) = rest.next_if(|(_, n)| fns.len() < MAX_FUNCTIONS_PER_RECORD && size + n <= MAX_FUNCTIONS_SIZE) {
+                size += n + 1;
+                fns.push(f);
+            }
             let rec = serde_json::json!({
                 "messageId": format!("{}-{}", d.message_prefix, records.len()),
                 "time": d.time_unix_ms as u64,
@@ -81,12 +90,36 @@ pub fn bodies(d: &Delivery, functions: &[FunctionRecord]) -> Vec<String> {
     out
 }
 
-pub fn post(cfg: &Config, path: &str, body: &str) -> Result<(), String> {
+/// Why rat does not have a body.
+pub enum Unsent {
+    /// It answered, but not with success.
+    Refused(String),
+    /// It could not be asked, or did not answer in time.
+    Away(String),
+}
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Unsent::Refused(why) | Unsent::Away(why) => f.write_str(why),
+        }
+    }
+}
+
+pub fn post(cfg: &Config, path: &str, body: &str, patience: Duration) -> Result<(), Unsent> {
+    let answer = ask(cfg, path, body, patience).map_err(Unsent::Away)?;
+    match answer.split_whitespace().nth(1) {
+        Some("200") => Ok(()),
+        _ => Err(Unsent::Refused(format!("rat answered {}", answer.lines().next().unwrap_or("")))),
+    }
+}
+
+fn ask(cfg: &Config, path: &str, body: &str, patience: Duration) -> Result<String, String> {
     let rest = cfg.endpoint.strip_prefix("http://").ok_or("STALKER_ENDPOINT must start with http://")?;
     let (hostport, base) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
     let addr = if hostport.contains(':') { hostport.to_string() } else { format!("{hostport}:80") };
     let mut s = TcpStream::connect(&addr).map_err(|e| format!("connect {addr}: {e}"))?;
-    s.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    s.set_read_timeout(Some(patience)).ok();
     s.set_write_timeout(Some(Duration::from_secs(10))).ok();
     let mut auth = String::new();
     if let Some(key) = &cfg.write_key {
@@ -100,9 +133,8 @@ pub fn post(cfg: &Config, path: &str, body: &str) -> Result<(), String> {
     );
     s.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))?;
     let mut resp = String::new();
-    s.read_to_string(&mut resp).map_err(|e| format!("read: {e}"))?;
-    let status = resp.split_whitespace().nth(1).unwrap_or("");
-    if status == "200" { Ok(()) } else { Err(format!("rat answered {}", resp.lines().next().unwrap_or(""))) }
+    s.read_to_string(&mut resp).map_err(|e| format!("rat did not answer: {e}"))?;
+    Ok(resp)
 }
 
 fn base64(input: &[u8]) -> String {
@@ -131,6 +163,16 @@ mod tests {
         assert_eq!(base64(b"key:"), "a2V5Og==");
         assert_eq!(base64(b"ab"), "YWI=");
         assert_eq!(base64(b"abc"), "YWJj");
+    }
+
+    #[test]
+    fn long_names_do_not_make_a_record_that_rat_refuses() {
+        let d = Delivery { service: "api", trace_id: None, request_key: "hunt.scenario=a", scenario: Some("a"), step: None, exact: false, time_unix_ms: 1, message_prefix: "m" };
+        let fns: Vec<_> = (0..300).map(|i| f("/src/a.rs", &format!("{i}{}", "<service::Generic as \"Trait\">".repeat(20)))).collect();
+        let bodies = bodies(&d, &fns);
+        assert!(bodies.iter().all(|b| b.len() <= 32_768), "{:?}", bodies.iter().map(String::len).collect::<Vec<_>>());
+        let sent: usize = bodies.iter().map(|b| b.matches("endLine").count()).sum();
+        assert_eq!(sent, 300);
     }
 
     #[test]

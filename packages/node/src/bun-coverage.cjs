@@ -73,7 +73,7 @@ class BunCounters {
    */
   constructor(cfg) {
     this._cfg = cfg;
-    this._fns = []; // id -> {file, name, line, column}
+    this._fns = []; // id -> {file, name, line, column, endLine, endColumn}
     this._counts = new Uint32Array(1024);
     this._files = new Set(); // instrumented files
     globalThis[GLOBAL] = this._counts;
@@ -144,7 +144,8 @@ class BunCounters {
         const lines = new LineTable(src);
         for (const fn of live) {
           const pos = lines.at(fn.start);
-          this._fns.push({ file, name: fn.name, line: pos.line, column: pos.column });
+          const end = fn.end === undefined ? undefined : lines.at(fn.end);
+          this._fns.push({ file, name: fn.name, line: pos.line, column: pos.column, endLine: end?.line, endColumn: end?.column });
         }
         this._files.add(file);
         return text;
@@ -162,10 +163,10 @@ class BunCounters {
     for (let id = 0; id < n; id++) {
       const count = this._counts[id];
       if (count === 0) continue;
-      const fn = this._fns[id];
-      let list = byFile.get(fn.file);
-      if (!list) byFile.set(fn.file, (list = []));
-      list.push({ name: fn.name, line: fn.line, column: fn.column, count });
+      const { file, ...fn } = this._fns[id];
+      let list = byFile.get(file);
+      if (!list) byFile.set(file, (list = []));
+      list.push({ ...fn, count });
     }
     this._counts.fill(0, 0, n);
     return byFile;

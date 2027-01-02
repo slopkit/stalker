@@ -40,7 +40,8 @@ async function startRat() {
   let up = false;
   for (let i = 0; i < 100 && !up; i++) {
     try {
-      up = (await fetch(`http://127.0.0.1:${http}/health`)).ok;
+      // While its database opens, rat is healthy, says `starting` and refuses data.
+      up = (await (await fetch(`http://127.0.0.1:${http}/health`)).text()) === 'ok';
     } catch {}
     if (!up) {
       if (child.exitCode !== null) throw new Error(`rat exited\n${log}`);
@@ -157,7 +158,7 @@ test('real rat: two Request Keys on a Bun server read back different function se
     assert.ok(names(one).has('onlyInA') && !names(one).has('onlyInB'), `step 1: ${[...names(one)]}`);
     assert.ok(names(two).has('onlyInB') && !names(two).has('onlyInA'), `step 2: ${[...names(two)]}`);
     const a = one.flatMap((f) => f.functions).find((fn) => fn.name === 'onlyInA');
-    assert.equal(a.line, 4);
+    assert.deepEqual([a.line, a.endLine, a.endColumn], [4, 6, 2]);
     assert.equal(a.count, 1);
   } finally {
     await rat.stop();

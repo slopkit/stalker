@@ -33,6 +33,12 @@ const isIdPart = (c) => /[\p{ID_Continue}$‌‍]/u.test(c);
 
 // After these keywords a `<` can start a JSX element.
 const JSX_AFTER_WORD = new Set([...REGEX_AFTER_WORD, 'default']);
+// A word that an operand follows, so an expression does not end on it, even at the end of a line.
+const OPERAND_AFTER_WORD = new Set([
+  'typeof', 'instanceof', 'in', 'new', 'delete', 'void', 'await', 'yield', 'async', 'function', 'class', 'extends',
+]);
+// What goes on with an expression when it starts a line. `++` and `--` do not, and are two tokens here.
+const GOES_ON = new Set(['.', '?.', '(', '[', '?', '=>', ...'=*/%&|^<>+-', '&&', '||', '??']);
 // How many times a `<` may turn out not to be JSX before the file is given up on.
 const MAX_JSX_RETRIES = 500;
 
@@ -385,6 +391,7 @@ class Finder {
     this.match = this.tokens ? pairBrackets(this.tokens) : null;
     this.functions = [];
     this.angleOpen = new Map(); // index of a closing `>` -> index of its `<`
+    this.arrows = new Map(); // index of a `(` that holds the parameters of an arrow function -> index of its `=>`
     this.assigned = new Map(); // index of an `=` after a type annotation -> the name that was annotated
   }
 
@@ -569,7 +576,7 @@ class Finder {
 
   /** Registers a function whose body is the `{` at index open. */
   addBlock(name, headIndex, open, kind) {
-    this.add({ kind, name, start: this.tokens[headIndex].s, at: this.bodyInsertAt(open), mode: 'stmt' });
+    this.add({ kind, name, start: this.tokens[headIndex].s, end: this.tokens[this.match[open]].e, at: this.bodyInsertAt(open), mode: 'stmt' });
   }
 
   /** Registers an arrow function whose `=>` is at arrowIdx. */
@@ -578,10 +585,62 @@ class Finder {
     if (!body) return;
     const name = this.inferName(headIndex);
     if (this.isP(arrowIdx + 1, '{')) {
-      this.add({ kind: 'arrow', name, start: this.tokens[headIndex].s, at: this.bodyInsertAt(arrowIdx + 1), mode: 'stmt' });
+      this.addBlock(name, headIndex, arrowIdx + 1, 'arrow');
     } else {
-      this.add({ kind: 'arrow', name, start: this.tokens[headIndex].s, at: body.s, mode: 'expr' });
+      // Where it ends is found after the walk, which tells type arguments from comparisons.
+      this.add({ kind: 'arrow', name, start: this.tokens[headIndex].s, body: arrowIdx + 1, at: body.s, mode: 'expr' });
     }
+  }
+
+  /** The offset where the expression that starts at token i ends, or undefined when that is unclear. */
+  expressionEnd(i, angles) {
+    const T = this.tokens;
+    const from = i;
+    let conditions = 0;
+    for (;;) {
+      const tk = T[i];
+      if (!tk) return T[i - 1].e;
+      if (tk.t === 'tplMid' || tk.t === 'tplTail') return T[i - 1].e;
+      if (tk.t === 'p' && (CLOSE[tk.v] || tk.v === ',' || tk.v === ';')) return i === from ? undefined : T[i - 1].e;
+      if (i > from && tk.nl && !this.wantsOperand(i - 1)) {
+        const goesOn =
+          tk.t === 'p'
+            ? (GOES_ON.has(tk.v) || (tk.v === ':' && conditions > 0) || /^[^!]=/.test(tk.v) || /^[!=]==?$/.test(tk.v)) &&
+              !((tk.v === '+' || tk.v === '-') && this.isP(i + 1, tk.v) && T[i + 1].s === tk.e)
+            : tk.t === 'tpl' || tk.t === 'tplHead' || tk.v === 'in' || tk.v === 'instanceof';
+        if (!goesOn) return T[i - 1].e;
+      }
+      if (tk.t === 'p' && tk.v === ':') {
+        if (conditions === 0) return T[i - 1].e; // of the conditional that the arrow function is in
+        conditions--;
+      } else if (tk.t === 'p' && tk.v === '?') conditions++;
+
+      if (tk.t === 'p' && tk.v === '=>') {
+        // A block ends an arrow function. Only the other side of a conditional can follow it.
+        if (this.isP(i + 1, '{')) {
+          i = this.match[i + 1] + 1;
+          if (conditions === 0 || !this.isP(i, ':')) return T[i - 1].e;
+        } else i++;
+      } else if (this.arrows.has(i)) i = this.arrows.get(i);
+      else if (tk.t === 'tplHead' || (tk.t === 'p' && OPEN.has(tk.v))) i = this.match[i] + 1;
+      else if (angles.has(i)) i = angles.get(i) + 1;
+      else if (this.ts && i > from && !tk.nl && (this.isId(i, 'as') || this.isId(i, 'satisfies')) && !this.wantsOperand(i - 1)) i = this.skipType(i + 1);
+      else i++;
+    }
+  }
+
+  /** Whether an expression cannot end with token i. */
+  wantsOperand(i) {
+    const tk = this.tokens[i];
+    if (tk.t === 'id') {
+      const before = this.tokens[i - 1];
+      return OPERAND_AFTER_WORD.has(tk.v) && !(before && before.t === 'p' && (before.v === '.' || before.v === '?.'));
+    }
+    if (tk.t !== 'p' || CLOSE[tk.v] || this.angleOpen.has(i)) return false;
+    // `x++` and, in TypeScript, `x!`
+    if ((tk.v === '+' || tk.v === '-') && this.isP(i - 1, tk.v) && this.tokens[i - 1].e === tk.s) return this.wantsOperand(i - 2);
+    if (tk.v === '!' && this.ts && this.tokens[i - 1] && this.tokens[i - 1].e === tk.s) return this.wantsOperand(i - 1);
+    return true;
   }
 
   /** The index where an arrow function that has parens starts: `async`, generics, then `(`. */
@@ -594,6 +653,8 @@ class Finder {
 
   run() {
     this.walk(0, this.tokens.length, {});
+    const angles = new Map([...this.angleOpen].map(([close, open]) => [open, close]));
+    for (const fn of this.functions) if (fn.body !== undefined) fn.end = this.expressionEnd(fn.body, angles);
     return this.functions;
   }
 
@@ -795,12 +856,13 @@ class Finder {
     if (this.isP(after, '=>')) arrowIdx = after;
     else if (this.isP(after, ':') && this.ts) {
       const e = this.skipType(after + 1);
-      if (this.isP(e, '=>') && !(prev && prev.t === 'p' && prev.v === '?')) arrowIdx = e;
+      if (this.isP(e, '=>') && !(prevIdx === i - 1 && prev && prev.t === 'p' && prev.v === '?')) arrowIdx = e;
       else if (this.isP(e, '{')) bodyIdx = e;
     } else if (this.isP(after, '{')) bodyIdx = after;
 
     if (arrowIdx >= 0) {
       this.walk(i + 1, c, { params: true });
+      this.arrows.set(i, arrowIdx);
       this.addArrow(this.arrowHead(i), arrowIdx);
       return arrowIdx + 1;
     }
@@ -835,9 +897,9 @@ class Finder {
 /**
  * @param {string} src
  * @param {{typescript?: boolean, jsx?: boolean}} opts
- * @returns {{ok: boolean, functions: Array<{kind: string, name: string, start: number, at: number, mode: 'stmt'|'expr'}>}}
- *   `start` is the source offset where the function begins, `at` where a counter goes. Offsets are
- *   UTF-16 code units, like `String.prototype.slice`.
+ * @returns {{ok: boolean, functions: Array<{kind: string, name: string, start: number, end: number | undefined, at: number, mode: 'stmt'|'expr'}>}}
+ *   `start` is the source offset where the function begins, `end` the offset after it (undefined when
+ *   that is unclear), `at` where a counter goes. Offsets are UTF-16 code units, like `String.prototype.slice`.
  */
 function findFunctions(src, opts = {}) {
   const finder = new Finder(src, { typescript: !!opts.typescript, jsx: !!opts.jsx });

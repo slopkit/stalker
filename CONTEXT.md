@@ -29,6 +29,14 @@ The identity that Stalker files a request's Signals under, taken from the reques
 A Kernel Sensor can read the Request Key only from the first request that carries it; the rest of that trace is found by trace id.
 _Avoid_: correlation id, tag, label
 
+**Background Work**:
+What a service does outside the handling of a request that carries a Request Key: a task that outlives its response, a queue, a timer, a stream. It can only be filed under the Request Key that was current while it ran.
+_Avoid_: async work, side effects
+
+**Window**:
+A stretch of time whose Function Coverage is filed together. It belongs to the Request Keys that were current in it, or to startup, before the first one.
+_Avoid_: delta, dump, interval
+
 **Profile**:
 Samples of which stacks the CPU was running in a service over a time window, with a count per stack. Not Function Coverage: it says where time went, not which functions ran for a Request Key.
 _Avoid_: flame graph, trace
@@ -38,7 +46,7 @@ A product process that serves requests from one Request Key at a time, so that i
 _Avoid_: sandbox, dedicated replica
 
 **Instrumented Build**:
-A binary compiled so it counts which functions run (Rust `-C instrument-coverage`). The Rust Sensor works only on one, and only for the Request Keys that reach it one at a time.
+A binary compiled so it counts which functions run (Rust `-C instrument-coverage`). The Rust Sensor works only on one, and is exact only for the Request Keys that reach it one at a time.
 _Avoid_: debug build, coverage build
 
 **rat**:

@@ -48,7 +48,7 @@ for (const kind of ['node-cjs', 'node-esm']) {
 
       const fn = records.find((r) => r.key === step1 && /examples/.test(r.file)).functions.find((f) => f.name === 'onlyInA');
       assert.equal(fn.count, 2, 'called twice by the two step-1 requests');
-      assert.ok(fn.line > 0 && fn.column > 0, 'has a source position');
+      assert.deepEqual([fn.line, fn.column, fn.endLine, fn.endColumn], [18, 1, 20, 2], 'the source of onlyInA');
 
       const rec = records.find((r) => r.key === step1);
       assert.equal(rec.granularity, 'function');
@@ -147,6 +147,7 @@ if (hasBun()) {
       assert.equal(fn.count, 2, 'called twice by the two step-1 requests');
       assert.equal(fn.line, 4, 'the line of `function onlyInA` in examples/bun-server.ts');
       assert.equal(fn.column, 1);
+      assert.deepEqual([fn.endLine, fn.endColumn], [6, 2], 'after its closing brace');
       assert.equal(rec.granularity, 'function');
       assert.equal(rec.exact, true, 'requests ran one at a time');
       assert.equal(attr(rec.attrs, 'hunt.scenario'), 'signup');
@@ -203,7 +204,7 @@ if (hasBun()) {
     const find = (step, name) => coverage(receiver).find((r) => r.key.endsWith(`step=${step}`) && r.file.endsWith(name));
     const tsx = find(1, 'widget.tsx');
     assert.equal(tsx.granularity, 'function');
-    assert.deepEqual(tsx.functions.map((f) => `${f.name}@${f.line}`), ['h@5', 'Item@8', 'Widget@12', '(anonymous)@14']);
+    assert.deepEqual(tsx.functions.map((f) => `${f.name}@${f.line}-${f.endLine}`), ['h@5-6', 'Item@8-10', 'Widget@12-18', '(anonymous)@14-16']);
     const own = find(1, 'bun-whole-file-server.ts');
     assert.equal(own.granularity, 'function');
     assert.ok(own.functions.some((f) => f.name === 'ownFunction'));

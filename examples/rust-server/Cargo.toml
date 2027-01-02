@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 axum = "0.8"
 stalker-rust = { path = "../../packages/rust" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
 
 [workspace]
 

@@ -15,3 +15,4 @@ Accepted ADRs for SlopKit Stalker. Vocabulary: [`../../CONTEXT.md`](../../CONTEX
 | [2026-12-05](./2026-12-05-stalker-cli-adr.md) | The `stalker` CLI is a Node script in `@slopkit/stalker`, shipped through cram |
 | [2026-12-20](./2026-12-20-cli-telemetry-adr.md) | The `stalker` CLI sends anonymous command telemetry; the Sensor never does |
 | [2026-12-30](./2026-12-30-rust-cli-in-the-binary-adr.md) | The `stalker` binary runs a Rust CLI; the Node script stays the npm `bin` |
+| [2027-01-02](./2027-01-02-rust-background-work-windows-adr.md) | The Rust Sensor can file Background Work under the current Request Key, by comparing copies of the counters |

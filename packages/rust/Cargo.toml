@@ -17,6 +17,7 @@ tower-service = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["sync", "rt", "time", "macros", "rt-multi-thread", "net", "io-util"] }
+tower = { version = "0.5", features = ["util"] }
 
 [workspace]
 

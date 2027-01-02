@@ -22,4 +22,4 @@ const re = /[/(]/.test('(') ? 1 : 2;
 `;
 const c = new BunCounters({});
 const text = c.instrument('/virtual/x.ts', src, 'ts');
-console.log(JSON.stringify({ ok: text !== null, fns: c._fns.map((f) => `${f.name}@${f.line}:${f.column}`), lines: text === null ? 0 : text.split('\n').length, srcLines: src.split('\n').length }));
+console.log(JSON.stringify({ ok: text !== null, fns: c._fns.map((f) => `${f.name}@${f.line}:${f.column}-${f.endLine}:${f.endColumn}`), lines: text === null ? 0 : text.split('\n').length, srcLines: src.split('\n').length }));
