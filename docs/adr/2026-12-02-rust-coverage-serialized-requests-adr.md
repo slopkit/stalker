@@ -1,6 +1,6 @@
 # ADR: Rust Function Coverage is attributed per request by serializing measured requests
 
-**Status:** Accepted  
+**Status:** Accepted. An opt-in second mode: [Background Work](./2027-01-02-rust-background-work-windows-adr.md)  
 **Date:** 2026-12-02  
 **Deciders:** SlopKit maintainers  
 

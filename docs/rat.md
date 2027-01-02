@@ -17,7 +17,7 @@ collector listening on http://127.0.0.1:7410
 
 - `scripts/with-libstdcxx` only sets `LD_LIBRARY_PATH` to a `libstdc++.so.6` from `/nix/store` when the system has none. DuckDB's native module needs it on Nix.
 - Without `COLLECTOR_DUCKDB_PATH` the store is `collector.duckdb` in the working directory.
-- `GET /health` answers `ok`. Any other `GET` is a 404.
+- `GET /health` answers `ok`, and `starting` while the database still opens; until then every other route answers 503. Any other `GET` is a 404.
 - The collector also serves Quack (DuckDB's remote protocol) on `localhost:9494` with token `panel-token`, which is how the panel and our tests read data back.
 
 ## Process snippet for the stack profile
@@ -79,6 +79,7 @@ A success is HTTP 200 with `{"success":true}`. The OTLP/HTTP standard paths (`/v
 - **Auth.** With no `COLLECTOR_WRITE_KEYS`, nothing is checked and data goes to instance `local`. With keys set, every request needs `Authorization: Basic base64("<write key>:")` (the key is the user part), else 401. The key picks the instance. Stalker: `STALKER_WRITE_KEY`.
 - **Resource attributes are dropped.** rat stores only the span object (or log record). `service.name`, `host.*` and `process.*` from the OTLP `resource` are not kept, and neither is the instrumentation scope. Stalker therefore also writes `service.name` onto every span and log record as an attribute.
 - **Trace id for logs.** `otel_logs` has no `trace_id` column; the id is inside `payload` (`payload.traceId`). Spans have `trace_id` and `span_id` columns.
+- **Storing Function Coverage is slow on a disk.** rat writes each function in a transaction of its own. Measured on 2027-01-02: 60 to 90 ms per function with its database on a busy btrfs disk, 4 ms on a tmpfs. Put `COLLECTOR_DUCKDB_PATH` on a tmpfs for a Mapping Run.
 - **Dedup.** A span is keyed by `traceId` + `spanId`, so a retried batch is idempotent. A log record is keyed by a fresh UUID unless it has a `messageId` field, so a retried log batch duplicates.
 - CORS is open on `/v1/*`.
 
