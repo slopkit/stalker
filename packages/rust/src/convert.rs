@@ -38,6 +38,9 @@ pub(crate) struct Span {
     end_column: u32,
 }
 
+/// Every counter of every function that has run, by mangled name and structure hash.
+pub(crate) type Counters = HashMap<(String, String), Vec<u64>>;
+
 static SEQ: AtomicU64 = AtomicU64::new(0);
 static MAP: OnceLock<Mutex<Option<HashMap<String, Span>>>> = OnceLock::new();
 
@@ -49,15 +52,42 @@ pub fn is_dependency(path: &str) -> bool {
         .any(|p| path.contains(p))
 }
 
+/// The functions in a raw profile, for counters that were zero when the window started.
 pub fn convert(cfg: &Config, profraw: &[u8]) -> Result<Vec<FunctionRecord>, String> {
+    with_profile(cfg, profraw, |p| {
+        let counts = parse_counts(&p.text()?);
+        p.records(&counts)
+    })
+}
+
+/// The functions that ran since `before`, and the counters to compare the next profile with.
+pub(crate) fn ran_since(cfg: &Config, before: &Counters, profraw: &[u8]) -> Result<(Vec<FunctionRecord>, Counters), String> {
+    with_profile(cfg, profraw, |p| {
+        let now = parse_counters(&p.text()?);
+        Ok((p.records(&changed(before, &now))?, now))
+    })
+}
+
+/// Reads the coverage map of the binary, which every conversion needs, if that was not done yet.
+pub(crate) fn read_map(cfg: &Config, profraw: &[u8]) -> Result<(), String> {
+    with_profile(cfg, profraw, |p| p.records(&HashMap::new()).map(drop))
+}
+
+/// A raw profile on disk, where the LLVM tools can read it.
+struct Profile<'a> {
+    cfg: &'a Config,
+    raw: PathBuf,
+    text: PathBuf,
+    data: PathBuf,
+}
+
+fn with_profile<T>(cfg: &Config, profraw: &[u8], read: impl FnOnce(&Profile) -> Result<T, String>) -> Result<T, String> {
     let dir = scratch_dir();
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    let raw = dir.join(format!("{n}.profraw"));
-    let text = dir.join(format!("{n}.proftext"));
-    let data = dir.join(format!("{n}.profdata"));
-    std::fs::write(&raw, profraw).map_err(|e| format!("write profraw: {e}"))?;
-    let result = run(cfg, &raw, &text, &data);
-    for f in [&raw, &text, &data] {
+    let file = |kind: &str| dir.join(format!("{n}.{kind}"));
+    let p = Profile { cfg, raw: file("profraw"), text: file("proftext"), data: file("profdata") };
+    let result = std::fs::write(&p.raw, profraw).map_err(|e| format!("write profraw: {e}")).and_then(|()| read(&p));
+    for f in [&p.raw, &p.text, &p.data] {
         let _ = std::fs::remove_file(f);
     }
     result
@@ -78,54 +108,64 @@ fn tool(cmd: &mut Command, what: &Path, hint: &str) -> Result<std::process::Outp
     }
 }
 
-fn run(cfg: &Config, raw: &Path, text: &Path, data: &Path) -> Result<Vec<FunctionRecord>, String> {
-    let t0 = Instant::now();
-    let merge = |extra: &[&str], out: &Path| {
+impl Profile<'_> {
+    fn merge(&self, extra: &[&str], out: &Path) -> Result<std::process::Output, String> {
+        let tools = &self.cfg.llvm_profdata;
         tool(
-            Command::new(&cfg.llvm_profdata).args(["merge", "-sparse"]).args(extra).arg("-o").arg(out).arg(raw),
-            &cfg.llvm_profdata,
+            Command::new(tools).args(["merge", "-sparse"]).args(extra).arg("-o").arg(out).arg(&self.raw),
+            tools,
             "LLVM_PROFDATA",
         )
-    };
-    merge(&["-text"], text)?;
-    let counts = parse_counts(&std::fs::read_to_string(text).map_err(|e| format!("read proftext: {e}"))?);
-    let t1 = Instant::now();
-
-    let cell = MAP.get_or_init(|| Mutex::new(None));
-    let mut guard = cell.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.is_none() {
-        merge(&[], data)?;
-        let out = tool(
-            Command::new(&cfg.llvm_cov).arg("export").arg(format!("-instr-profile={}", data.display())).arg(&cfg.exe),
-            &cfg.llvm_cov,
-            "LLVM_COV",
-        )?;
-        let spans = parse_spans(&out.stdout, cfg.include_deps)?;
-        debug(&format!("coverage map of {} functions read in {:?} ({} bytes of llvm-cov json)", spans.len(), t1.elapsed(), out.stdout.len()));
-        *guard = Some(spans);
     }
-    let spans = guard.as_ref().expect("set above");
-    let mut out: Vec<FunctionRecord> = counts
-        .iter()
-        .filter_map(|(name, &count)| {
-            let s = spans.get(name)?;
-            Some(FunctionRecord {
-                file: s.file.clone(),
-                name: s.name.clone(),
-                line: s.line,
-                column: s.column,
-                end_line: s.end_line,
-                end_column: s.end_column,
-                count,
+
+    /// The counters of the functions that ran, as `llvm-profdata` writes them.
+    fn text(&self) -> Result<String, String> {
+        let t = Instant::now();
+        self.merge(&["-text"], &self.text)?;
+        let text = std::fs::read_to_string(&self.text).map_err(|e| format!("read proftext: {e}"))?;
+        debug(&format!("counters read in {:?}", t.elapsed()));
+        Ok(text)
+    }
+
+    /// Where each function in `counts` is. Names outside the map are dependencies.
+    fn records(&self, counts: &HashMap<String, u64>) -> Result<Vec<FunctionRecord>, String> {
+        let cell = MAP.get_or_init(|| Mutex::new(None));
+        let mut guard = cell.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            let t = Instant::now();
+            self.merge(&[], &self.data)?;
+            let out = tool(
+                Command::new(&self.cfg.llvm_cov).arg("export").arg(format!("-instr-profile={}", self.data.display())).arg(&self.cfg.exe),
+                &self.cfg.llvm_cov,
+                "LLVM_COV",
+            )?;
+            let spans = parse_spans(&out.stdout, self.cfg.include_deps)?;
+            debug(&format!("coverage map of {} functions read in {:?} ({} bytes of llvm-cov json)", spans.len(), t.elapsed(), out.stdout.len()));
+            *guard = Some(spans);
+        }
+        let spans = guard.as_ref().expect("set above");
+        let mut out: Vec<FunctionRecord> = counts
+            .iter()
+            .filter_map(|(name, &count)| {
+                let s = spans.get(name)?;
+                Some(FunctionRecord {
+                    file: s.file.clone(),
+                    name: s.name.clone(),
+                    line: s.line,
+                    column: s.column,
+                    end_line: s.end_line,
+                    end_column: s.end_column,
+                    count,
+                })
             })
-        })
-        .collect();
-    out.sort_by(|a, b| (&a.file, a.line, a.column, &a.name).cmp(&(&b.file, b.line, b.column, &b.name)));
-    debug(&format!("{} executed functions, counters read in {:?}", out.len(), t1 - t0));
-    Ok(out)
+            .collect();
+        out.sort_by(|a, b| (&a.file, a.line, a.column, &a.name).cmp(&(&b.file, b.line, b.column, &b.name)));
+        debug(&format!("{} executed functions", out.len()));
+        Ok(out)
+    }
 }
 
-fn debug(msg: &str) {
+pub(crate) fn debug(msg: &str) {
     if std::env::var_os("STALKER_COVERAGE_DEBUG").is_some() {
         eprintln!("stalker-rust: {msg}");
     }
@@ -154,6 +194,38 @@ pub(crate) fn parse_counts(text: &str) -> HashMap<String, u64> {
                 }
                 break; // counter 0 is the entry count
             }
+        }
+    }
+    out
+}
+
+/// All counters of `llvm-profdata merge -text`, whose format is described at [`parse_counts`].
+pub(crate) fn parse_counters(text: &str) -> Counters {
+    let mut out = Counters::new();
+    for block in text.split("\n\n") {
+        let mut lines = block.lines().filter(|l| !l.is_empty() && !l.starts_with(':'));
+        let (Some(name), Some("# Func Hash:"), Some(hash)) = (lines.next(), lines.next(), lines.next()) else { continue };
+        let values = lines.skip_while(|l| !l.starts_with("# Counter Values")).skip(1);
+        let counters = values.map_while(|l| l.trim().parse().ok()).collect();
+        out.insert((name.to_string(), hash.to_string()), counters);
+    }
+    out
+}
+
+/// Mangled name -> entries, for each function with any counter that moved.
+///
+/// The entry counter alone is not enough: an async function that waits in a loop, such as a worker
+/// on a queue, is entered once, however often it goes round. It counts as 1 then. A counter can
+/// also go back a little, when two threads write it at once.
+pub(crate) fn changed(before: &Counters, now: &Counters) -> HashMap<String, u64> {
+    let mut out: HashMap<String, u64> = HashMap::new();
+    for (function, counters) in now {
+        let old = before.get(function);
+        let moved = counters.iter().enumerate().any(|(i, n)| *n != old.and_then(|o| o.get(i)).copied().unwrap_or(0));
+        if moved {
+            let entered = old.and_then(|o| o.first()).copied().unwrap_or(0);
+            let entries = counters.first().copied().unwrap_or(0).saturating_sub(entered).max(1);
+            *out.entry(function.0.clone()).or_default() += entries;
         }
     }
     out
@@ -237,6 +309,23 @@ mod tests {
         let c = parse_counts(text);
         assert_eq!(c.get("_RNvCs1_3app3pay"), Some(&7));
         assert!(!c.contains_key("other"));
+    }
+
+    #[test]
+    fn a_function_ran_when_any_of_its_counters_moved() {
+        let text = |worker: &str, other: u32| {
+            format!(":ir\nworker\n# Func Hash:\n123\n# Num Counters:\n3\n# Counter Values:\n{worker}\n\nother\n# Func Hash:\n9\n# Num Counters:\n1\n# Counter Values:\n{other}\n\n")
+        };
+        let first = parse_counters(&text("1\n1\n0", 4));
+        assert_eq!(first[&("worker".to_string(), "123".to_string())], [1, 1, 0]);
+        assert_eq!(changed(&Counters::new(), &first), HashMap::from([("worker".into(), 1), ("other".into(), 4)]));
+        // The worker went round its loop: it was not entered again, but it ran.
+        let second = parse_counters(&text("1\n2\n1", 4));
+        assert_eq!(changed(&first, &second), HashMap::from([("worker".into(), 1)]));
+        // Two threads wrote the counter at once, and the older value won.
+        let third = parse_counters(&text("1\n2\n1", 3));
+        assert_eq!(changed(&second, &third), HashMap::from([("other".into(), 1)]));
+        assert!(changed(&third, &third).is_empty());
     }
 
     #[test]

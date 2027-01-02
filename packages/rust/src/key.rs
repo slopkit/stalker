@@ -9,6 +9,26 @@ pub struct RequestKey {
     pub trace_id: Option<String>,
 }
 
+/// The baggage entry `stalker.flush=1` asks to deliver everything that ran before the request.
+pub(crate) fn asks_for_flush(headers: &HeaderMap) -> bool {
+    baggage(headers).iter().any(|(k, v)| k == "stalker.flush" && v == "1")
+}
+
+fn baggage(headers: &HeaderMap) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    for value in headers.get_all("baggage") {
+        let Ok(text) = value.to_str() else { continue };
+        for member in text.split(',') {
+            // Drop properties (`;prop`), then split on the first `=`.
+            let member = member.split(';').next().unwrap_or("").trim();
+            if let Some((k, v)) = member.split_once('=') {
+                found.push((k.trim().to_string(), percent_decode(v.trim())));
+            }
+        }
+    }
+    found
+}
+
 impl RequestKey {
     pub fn new(entries: Vec<(String, String)>, trace_id: Option<String>) -> Self {
         RequestKey { entries, trace_id }
@@ -16,17 +36,7 @@ impl RequestKey {
 
     /// `None` when the request carries none of the configured baggage entries.
     pub fn from_headers(headers: &HeaderMap, keys: &[String]) -> Option<RequestKey> {
-        let mut found: Vec<(String, String)> = Vec::new();
-        for value in headers.get_all("baggage") {
-            let Ok(text) = value.to_str() else { continue };
-            for member in text.split(',') {
-                // Drop properties (`;prop`), then split on the first `=`.
-                let member = member.split(';').next().unwrap_or("").trim();
-                if let Some((k, v)) = member.split_once('=') {
-                    found.push((k.trim().to_string(), percent_decode(v.trim())));
-                }
-            }
-        }
+        let found = baggage(headers);
         let entries: Vec<(String, String)> = keys
             .iter()
             .filter_map(|k| found.iter().find(|(name, _)| name == k).cloned())
@@ -102,6 +112,13 @@ mod tests {
         let keys = vec!["hunt.scenario".to_string()];
         assert!(RequestKey::from_headers(&headers(&[("baggage", "a=b")]), &keys).is_none());
         assert!(RequestKey::from_headers(&headers(&[]), &keys).is_none());
+    }
+
+    #[test]
+    fn a_flush_is_asked_for_in_the_baggage() {
+        assert!(asks_for_flush(&headers(&[("baggage", "hunt.scenario=a, stalker.flush=1")])));
+        assert!(!asks_for_flush(&headers(&[("baggage", "stalker.flush=0")])));
+        assert!(!asks_for_flush(&headers(&[])));
     }
 
     #[test]

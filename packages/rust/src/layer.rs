@@ -1,10 +1,12 @@
-use crate::key::RequestKey;
-use crate::{convert, now_ms, profile, send, Shared};
+use crate::config::Config;
+use crate::key::{asks_for_flush, RequestKey};
+use crate::{bodies, convert, profile, send, Shared};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 use tower_layer::Layer;
 use tower_service::Service;
 
@@ -58,6 +60,17 @@ where
             return Box::pin(inner.call(req));
         }
         let key = RequestKey::from_headers(req.headers(), &self.shared.cfg.keys);
+        if let Some(background) = self.shared.background.clone() {
+            let flush = asks_for_flush(req.headers());
+            return Box::pin(async move {
+                if flush {
+                    background.flush().await;
+                }
+                // `call` may already run code of the product, so the key comes first.
+                let _in_flight = key.map(|k| background.enter(k));
+                inner.call(req).await
+            });
+        }
         let shared = self.shared.clone();
         Box::pin(measure(shared, key, inner.call(req)))
     }
@@ -85,6 +98,10 @@ pub(crate) async fn measure<F: Future>(shared: Arc<Shared>, key: Option<RequestK
     if !shared.active {
         return fut.await;
     }
+    if let Some(background) = &shared.background {
+        let _in_flight = key.map(|k| background.enter(k));
+        return fut.await;
+    }
     let Some(key) = key else {
         let _guard = Unkeyed::enter(&shared);
         return fut.await;
@@ -106,41 +123,25 @@ pub(crate) async fn measure<F: Future>(shared: Arc<Shared>, key: Option<RequestK
         eprintln!("stalker-rust: could not read the profile counters");
         return out;
     };
-    let id = shared.counter.fetch_add(1, Ordering::SeqCst);
     shared.pending.fetch_add(1, Ordering::SeqCst);
     let s = shared.clone();
     let task = tokio::task::spawn_blocking(move || {
-        deliver(&s, &key, &raw, exact, id);
+        if let Err(e) = deliver(&s.cfg, &key, &raw, exact) {
+            eprintln!("stalker-rust: {e}");
+            s.lost.store(true, Ordering::SeqCst);
+        }
         s.pending.fetch_sub(1, Ordering::SeqCst);
     });
-    if !shared.cfg.background {
+    if !shared.cfg.send_after_response {
         let _ = task.await;
     }
     out
 }
 
-fn deliver(shared: &Shared, key: &RequestKey, raw: &[u8], exact: bool, id: u64) {
-    let cfg = &shared.cfg;
-    let functions = match convert::convert(cfg, raw) {
-        Ok(f) => f,
-        Err(e) => return eprintln!("stalker-rust: {e}"),
-    };
-    let text = key.text();
-    let prefix = format!("rust-{}-{}-{id}", std::process::id(), now_ms());
-    let d = send::Delivery {
-        service: &cfg.service,
-        trace_id: key.trace_id.as_deref(),
-        request_key: &text,
-        scenario: key.get("hunt.scenario"),
-        step: key.get("hunt.step"),
-        exact,
-        time_unix_ms: now_ms(),
-        message_prefix: &prefix,
-    };
-    for body in send::bodies(&d, &functions) {
-        if let Err(e) = send::post(cfg, "/v1/coverage", &body) {
-            eprintln!("stalker-rust: {e}");
-            return;
-        }
+fn deliver(cfg: &Config, key: &RequestKey, raw: &[u8], exact: bool) -> Result<(), String> {
+    let functions = convert::convert(cfg, raw)?;
+    for body in bodies(cfg, key, &functions, exact) {
+        send::post(cfg, "/v1/coverage", &body, Duration::from_secs(10)).map_err(|e| e.to_string())?;
     }
+    Ok(())
 }

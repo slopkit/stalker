@@ -22,9 +22,13 @@ bin="$root/examples/rust-server/target/coverage/debug/stalker-rust-example"
 pids+=($!)
 for _ in $(seq 50); do curl -sf "localhost:$rat_port/health" >/dev/null && break; sleep 0.2; done
 
-(cd "$work" && STALKER_COVERAGE=1 STALKER_ENDPOINT="http://127.0.0.1:$rat_port" PORT=$app_port exec "$bin") >"$work/app.log" 2>&1 &
-pids+=($!)
-for _ in $(seq 50); do curl -sf "localhost:$app_port/health" >/dev/null && break; sleep 0.2; done
+app() { # [VARIABLE=value...]: the example, on $app_port
+  (cd "$work" && exec env STALKER_COVERAGE=1 STALKER_ENDPOINT="http://127.0.0.1:$rat_port" PORT="$app_port" "$@" "$bin") >>"$work/app.log" 2>&1 &
+  app=$!
+  pids+=("$app")
+  for _ in $(seq 50); do curl -sf "localhost:$app_port/health" >/dev/null && break; sleep 0.2; done
+}
+app
 
 curl -sf -H 'traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' \
   -H 'baggage: hunt.scenario=signup,hunt.step=1' "localhost:$app_port/path-a" >/dev/null
@@ -57,3 +61,20 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 echo "ok: 8 concurrent keyed requests did not mix"
 echo "ok: per-Request-Key Function Coverage in rat (step 1: $(wc -l <<<"$step1") functions, step 2: $(wc -l <<<"$step2"))"
+
+# STALKER_COVERAGE_BACKGROUND=1: what a request leaves running belongs to its Scenario.
+kill "$app"; wait "$app" 2>/dev/null || true
+app STALKER_COVERAGE_BACKGROUND=1 STALKER_COVERAGE_KEYS=hunt.scenario STALKER_COVERAGE_IDLE_MS=60000
+curl -sf -H 'baggage: hunt.scenario=bg-a,hunt.step=1' "localhost:$app_port/later" >/dev/null
+sleep 0.5
+curl -sf -H 'baggage: hunt.scenario=bg-b,hunt.step=1' "localhost:$app_port/path-b" >/dev/null
+curl -sf -H 'baggage: stalker.flush=1' "localhost:$app_port/health" >/dev/null
+a="$(q 'request_key=hunt.scenario%3Dbg-a')"
+b="$(q 'scenario=bg-b')"
+startup="$(q 'request_key=stalker.window%3Dstartup')"
+grep -q 'after_response' <<<"$a" || fail "background work missing from its Scenario"
+grep -q 'only_in_b' <<<"$a" && fail "Scenario bg-a has only_in_b"
+grep -q 'only_in_b' <<<"$b" || fail "Scenario bg-b missing only_in_b"
+grep -q 'after_response' <<<"$b" && fail "Scenario bg-b has the background work of bg-a"
+grep -q 'main' <<<"$startup" || fail "startup window missing main"
+echo "ok: background work is filed under the Scenario that was current, and startup apart"

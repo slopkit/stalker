@@ -90,12 +90,36 @@ pub fn bodies(d: &Delivery, functions: &[FunctionRecord]) -> Vec<String> {
     out
 }
 
-pub fn post(cfg: &Config, path: &str, body: &str) -> Result<(), String> {
+/// Why rat does not have a body.
+pub enum Unsent {
+    /// It answered, but not with success.
+    Refused(String),
+    /// It could not be asked, or did not answer in time.
+    Away(String),
+}
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Unsent::Refused(why) | Unsent::Away(why) => f.write_str(why),
+        }
+    }
+}
+
+pub fn post(cfg: &Config, path: &str, body: &str, patience: Duration) -> Result<(), Unsent> {
+    let answer = ask(cfg, path, body, patience).map_err(Unsent::Away)?;
+    match answer.split_whitespace().nth(1) {
+        Some("200") => Ok(()),
+        _ => Err(Unsent::Refused(format!("rat answered {}", answer.lines().next().unwrap_or("")))),
+    }
+}
+
+fn ask(cfg: &Config, path: &str, body: &str, patience: Duration) -> Result<String, String> {
     let rest = cfg.endpoint.strip_prefix("http://").ok_or("STALKER_ENDPOINT must start with http://")?;
     let (hostport, base) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
     let addr = if hostport.contains(':') { hostport.to_string() } else { format!("{hostport}:80") };
     let mut s = TcpStream::connect(&addr).map_err(|e| format!("connect {addr}: {e}"))?;
-    s.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    s.set_read_timeout(Some(patience)).ok();
     s.set_write_timeout(Some(Duration::from_secs(10))).ok();
     let mut auth = String::new();
     if let Some(key) = &cfg.write_key {
@@ -109,9 +133,8 @@ pub fn post(cfg: &Config, path: &str, body: &str) -> Result<(), String> {
     );
     s.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))?;
     let mut resp = String::new();
-    s.read_to_string(&mut resp).map_err(|e| format!("read: {e}"))?;
-    let status = resp.split_whitespace().nth(1).unwrap_or("");
-    if status == "200" { Ok(()) } else { Err(format!("rat answered {}", resp.lines().next().unwrap_or(""))) }
+    s.read_to_string(&mut resp).map_err(|e| format!("rat did not answer: {e}"))?;
+    Ok(resp)
 }
 
 fn base64(input: &[u8]) -> String {
