@@ -20,7 +20,8 @@ bin="$root/examples/rust-server/target/coverage/debug/stalker-rust-example"
   COLLECTOR_QUACK_URI=quack:127.0.0.1:$((rat_port + 100)) \
   exec bash scripts/with-libstdcxx bun run collector/src/main.ts) >"$work/rat.log" 2>&1 &
 pids+=($!)
-for _ in $(seq 50); do curl -sf "localhost:$rat_port/health" >/dev/null && break; sleep 0.2; done
+# While its database opens, rat is healthy, says `starting` and refuses data.
+for _ in $(seq 50); do [ "$(curl -sf "localhost:$rat_port/health")" = ok ] && break; sleep 0.2; done
 
 app() { # [VARIABLE=value...]: the example, on $app_port
   (cd "$work" && exec env STALKER_COVERAGE=1 STALKER_ENDPOINT="http://127.0.0.1:$rat_port" PORT="$app_port" "$@" "$bin") >>"$work/app.log" 2>&1 &
