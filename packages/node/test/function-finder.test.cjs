@@ -13,7 +13,7 @@ function lineColumn(src, offset) {
   return `${line}:${offset - (before.lastIndexOf('\n') + 1) + 1}`;
 }
 
-test('the finder reports the same function starts as V8 precise coverage', { skip: typeof Bun !== 'undefined' && 'needs V8 (Node)' }, () => {
+test('the finder reports the same function starts and ends as V8 precise coverage', { skip: typeof Bun !== 'undefined' && 'needs V8 (Node)' }, () => {
   // Runs in this process under Node: load the fixture with coverage on and compare.
   const inspector = require('node:inspector');
   const fs = require('node:fs');
@@ -35,15 +35,16 @@ test('the finder reports the same function starts as V8 precise coverage', { ski
     script.functions
       .slice(1)
       .filter((f) => f.functionName !== '<instance_members_initializer>')
-      .map((f) => [lineColumn(src, f.ranges[0].startOffset), f.functionName]),
+      .map((f) => [lineColumn(src, f.ranges[0].startOffset), f]),
   );
   const found = findFunctions(src, {});
   assert.ok(found.ok);
-  const ours = new Map(found.functions.map((f) => [lineColumn(src, f.start), f.name]));
+  const ours = new Map(found.functions.map((f) => [lineColumn(src, f.start), f]));
   assert.deepEqual([...ours.keys()].sort(), [...v8.keys()].sort());
-  for (const [position, name] of ours) {
+  for (const [position, { name, end }] of ours) {
+    assert.equal(lineColumn(src, end), lineColumn(src, v8.get(position).ranges[0].endOffset), `end of ${name} at ${position}`);
     if (name === '(anonymous)' || name === '[computed]') continue; // V8 infers names the finder does not
-    assert.equal(name, v8.get(position), `name at ${position}`);
+    assert.equal(name, v8.get(position).functionName, `name at ${position}`);
   }
 });
 
@@ -55,6 +56,26 @@ test('an insertion goes after the opening brace and the directives; an arrow wit
   assert.ok(src.slice(0, functions[0].at).endsWith('  "use strict";'), 'after the directive');
   assert.ok(src.slice(functions[1].at).startsWith('x + 1;'), 'before the expression');
   assert.ok(src.slice(0, functions[2].at).endsWith('const c = (x) => {'), 'right after the brace');
+});
+
+test('TypeScript: an arrow function without a block ends where its expression ends', () => {
+  const bodies = (src, jsx = false) => {
+    const found = findFunctions(src, { typescript: true, jsx });
+    assert.ok(found.ok, src);
+    return found.functions.map((f) => src.slice(f.at, f.end));
+  };
+  // the commas of type arguments, types after `as`, and `!`
+  assert.deepEqual(bodies('const a = (x: T) => make<A, B>(x), b = 1;'), ['make<A, B>(x)']);
+  assert.deepEqual(bodies('const a = (x) => x as Map<A, B>\nconst b = 1'), ['x as Map<A, B>']);
+  assert.deepEqual(bodies('const a = (x) => x!\nfoo()'), ['x!']);
+  // a return type, and the two sides of a conditional
+  assert.deepEqual(bodies('const a = (x) => (y): Map<A, B> => y\nfoo()'), ['(y): Map<A, B> => y', 'y']);
+  assert.deepEqual(bodies('const a = (x) => x ? <T,>(y: T): T => {\n  f()\n} : z;'), ['x ? <T,>(y: T): T => {\n  f()\n} : z', '\n  f()\n}']);
+  assert.deepEqual(bodies('const a = c ? (x) => x : (y) => y;'), ['x', 'y']);
+  assert.deepEqual(bodies('const A = () => <ul>\n  {list.map((x) => <b key={x}>{x}</b>)}\n</ul>\nfoo()', true), [
+    '<ul>\n  {list.map((x) => <b key={x}>{x}</b>)}\n</ul>',
+    '<b key={x}>{x}</b>',
+  ]);
 });
 
 test('a source the finder cannot read is not claimed', () => {
@@ -88,17 +109,17 @@ if (hasBun()) {
     assert.equal(out.ok, true);
     assert.equal(out.lines, out.srcLines, 'line numbers of the source are kept');
     assert.deepEqual(out.fns, [
-      'm@5:17',
-      'Box@7:3',
-      'unwrap@8:3',
-      'handler@9:13',
-      'overloaded@13:1',
-      'typed@14:38',
-      '(anonymous)@15:61',
-      'cb@16:61',
-      'withType@16:1',
-      '(anonymous)@17:26',
-      'gen@18:13',
+      'm@5:17-5:56',
+      'Box@7:3-7:40',
+      'unwrap@8:3-8:33',
+      'handler@9:13-9:41',
+      'overloaded@13:1-13:71',
+      'typed@14:38-14:50',
+      '(anonymous)@15:61-15:81',
+      'cb@16:61-16:71',
+      'withType@16:1-16:106',
+      '(anonymous)@17:26-17:38',
+      'gen@18:13-18:28',
     ]);
   });
 }

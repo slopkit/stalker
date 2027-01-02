@@ -12,7 +12,8 @@
 //               entries>, code.filepath, stalker.coverage.granularity (function|script),
 //               stalker.coverage.exact (false when requests of two keys overlapped),
 //               service.name
-//   body:       {"functions":[{"name","line","column","count"}]}   (1-based line and column)
+//   body:       {"functions":[{"name","line","column","endLine","endColumn","count"}]}
+//               (1-based; the end is the position after the last character)
 //
 // It is exact only on an Isolated Process, or when requests run one at a time.
 // Bun: JavaScriptCore's precise coverage reports no function names and offsets into text Stalker
@@ -259,10 +260,13 @@ class CoverageTracker {
         ran = true;
         if (this._isBun) break; // one whole-script entry; per-function counts do not exist
         const pos = file ? this._lines.at(file, range.startOffset) : null;
+        const end = file ? this._lines.at(file, range.endOffset) : null;
         functions.push({
           name: fn.functionName || '(anonymous)',
           line: pos ? pos.line : null,
           column: pos ? pos.column : null,
+          endLine: end?.line,
+          endColumn: end?.column,
           count: range.count,
         });
       }
