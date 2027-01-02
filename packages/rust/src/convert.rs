@@ -139,8 +139,14 @@ impl Profile<'_> {
                 &self.cfg.llvm_cov,
                 "LLVM_COV",
             )?;
+            let exported = t.elapsed();
             let spans = parse_spans(&out.stdout, self.cfg.include_deps)?;
-            debug(&format!("coverage map of {} functions read in {:?} ({} bytes of llvm-cov json)", spans.len(), t.elapsed(), out.stdout.len()));
+            debug(&format!(
+                "coverage map of {} functions read in {:?} (llvm-cov took {exported:?} for {} bytes)",
+                spans.len(),
+                t.elapsed(),
+                out.stdout.len()
+            ));
             *guard = Some(spans);
         }
         let spans = guard.as_ref().expect("set above");
