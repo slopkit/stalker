@@ -10,6 +10,8 @@ use std::time::Duration;
 /// rat refuses bodies over 32 KiB on `/v1/coverage`.
 const MAX_BODY: usize = 30_000;
 const MAX_FUNCTIONS_PER_RECORD: usize = 120;
+/// What the functions of one record may take of a body. Names of generic functions are long.
+const MAX_FUNCTIONS_SIZE: usize = 25_000;
 
 pub struct Delivery<'a> {
     pub service: &'a str,
@@ -22,6 +24,18 @@ pub struct Delivery<'a> {
     pub message_prefix: &'a str,
 }
 
+/// A function as rat reads it, and its size.
+fn function(f: &FunctionRecord) -> (serde_json::Value, usize) {
+    let json = serde_json::json!({
+        "name": f.name.chars().take(400).collect::<String>(),
+        "line": f.line, "column": f.column,
+        "endLine": f.end_line, "endColumn": f.end_column,
+        "count": f.count,
+    });
+    let size = json.to_string().len();
+    (json, size)
+}
+
 /// Builds rat `/v1/coverage` bodies: one record per file, each under the body limit.
 pub fn bodies(d: &Delivery, functions: &[FunctionRecord]) -> Vec<String> {
     let mut records: Vec<(String, usize)> = Vec::new(); // (json, bytes)
@@ -32,18 +46,13 @@ pub fn bodies(d: &Delivery, functions: &[FunctionRecord]) -> Vec<String> {
         while j < functions.len() && functions[j].file == *file {
             j += 1;
         }
-        for chunk in functions[i..j].chunks(MAX_FUNCTIONS_PER_RECORD) {
-            let fns: Vec<_> = chunk
-                .iter()
-                .map(|f| {
-                    serde_json::json!({
-                        "name": f.name.chars().take(400).collect::<String>(),
-                        "line": f.line, "column": f.column,
-                        "endLine": f.end_line, "endColumn": f.end_column,
-                        "count": f.count,
-                    })
-                })
-                .collect();
+        let mut rest = functions[i..j].iter().map(function).peekable();
+        while rest.peek().is_some() {
+            let (mut fns, mut size) = (Vec::new(), 0);
+            while let Some((f, n)) = rest.next_if(|(_, n)| fns.len() < MAX_FUNCTIONS_PER_RECORD && size + n <= MAX_FUNCTIONS_SIZE) {
+                size += n + 1;
+                fns.push(f);
+            }
             let rec = serde_json::json!({
                 "messageId": format!("{}-{}", d.message_prefix, records.len()),
                 "time": d.time_unix_ms as u64,
@@ -131,6 +140,16 @@ mod tests {
         assert_eq!(base64(b"key:"), "a2V5Og==");
         assert_eq!(base64(b"ab"), "YWI=");
         assert_eq!(base64(b"abc"), "YWJj");
+    }
+
+    #[test]
+    fn long_names_do_not_make_a_record_that_rat_refuses() {
+        let d = Delivery { service: "api", trace_id: None, request_key: "hunt.scenario=a", scenario: Some("a"), step: None, exact: false, time_unix_ms: 1, message_prefix: "m" };
+        let fns: Vec<_> = (0..300).map(|i| f("/src/a.rs", &format!("{i}{}", "<service::Generic as \"Trait\">".repeat(20)))).collect();
+        let bodies = bodies(&d, &fns);
+        assert!(bodies.iter().all(|b| b.len() <= 32_768), "{:?}", bodies.iter().map(String::len).collect::<Vec<_>>());
+        let sent: usize = bodies.iter().map(|b| b.matches("endLine").count()).sum();
+        assert_eq!(sent, 300);
     }
 
     #[test]
